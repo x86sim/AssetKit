@@ -53,4 +53,13 @@ struct CatalogLoaderTests {
         #expect(loaded.colorSets.isEmpty)
         #expect(loaded.appIcons.isEmpty)
     }
+
+    @Test("Reads a string info version and a missing author, as Apple's actool does")
+    func looseInfo() throws {
+        let json = #"{ "images": [], "info": { "version": "1", "author": "zeplin" } }"#
+        let a = try JSONDecoder().decode(CatalogContents.self, from: Data(json.utf8))
+        #expect(a.info.version == 1 && a.info.author == "zeplin")
+        let b = try JSONDecoder().decode(CatalogContents.self, from: Data(#"{ "info": { "version": 1 } }"#.utf8))
+        #expect(b.info.version == 1 && b.info.author == "")
+    }
 }

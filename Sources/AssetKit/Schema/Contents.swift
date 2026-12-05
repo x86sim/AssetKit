@@ -131,6 +131,23 @@ struct CatalogContents: Codable, Sendable {
     struct Info: Codable, Sendable {
         var version: Int
         var author: String
+
+        init(version: Int, author: String) {
+            self.version = version
+            self.author = author
+        }
+
+        /// Apple's actool reads the info block loosely: exporters write the version as a string ("1", Zeplin) and
+        /// may leave out the author
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let v = try? c.decode(Int.self, forKey: .version) {
+                version = v
+            } else {
+                version = Int(try c.decode(String.self, forKey: .version)) ?? 1
+            }
+            author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        }
     }
     var info: Info
 }
