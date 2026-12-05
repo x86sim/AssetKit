@@ -9,6 +9,12 @@ enum Idiom: String, Codable, Sendable, Hashable {
     case watch
     case car
     case marketing = "ios-marketing"
+    /// App Store slots of tvOS / watchOS sets (Top Shelf images, watch app icons), keyed as marketing
+    case tvMarketing = "tv-marketing"
+    case watchMarketing = "watch-marketing"
+    /// visionOS image stack layers (solidimagestack Content.imageset; "reality" is the older name)
+    case vision
+    case reality
 
     var rawValueByte: UInt16 {
         switch self {
@@ -18,8 +24,9 @@ enum Idiom: String, Codable, Sendable, Hashable {
         case .tv: return 3
         case .car: return 4
         case .watch: return 5
-        case .marketing: return 6
+        case .marketing, .tvMarketing, .watchMarketing: return 6
         case .mac: return 7
+        case .vision, .reality: return 8
         }
     }
 }

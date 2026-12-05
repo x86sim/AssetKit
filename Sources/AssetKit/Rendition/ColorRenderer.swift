@@ -53,14 +53,11 @@ enum ColorRenderer {
             guard let components = entry.color.components else {
                 throw XCAssetCompilerError.invalidColorComponent("missing components in \(set.name)")
             }
-            let gamut: Gamut = {
-                if let declared = entry.displayGamut { return declared }
-                switch entry.color.colorSpace {
-                case "display-p3": return .displayP3
-                default: return .sRGB
-                }
-            }()
-            let colorSpaceID = COLRColorSpace(colorSpace: entry.color.colorSpace, gamut: gamut).rawValue
+            // Only a declared display-gamut keys the rendition; a display-p3 color alone is just in that color
+            // space (actool 27.2: Home Assistant's primaryBackground)
+            let gamut = entry.displayGamut ?? .sRGB
+            let colorSpaceID = COLRColorSpace(
+                colorSpace: entry.color.colorSpace, gamut: entry.color.colorSpace == "display-p3" ? .displayP3 : gamut).rawValue
             let body: ColorBody
             if components.isGray {
                 let (white, alpha) = try components.asGrayDoubles()

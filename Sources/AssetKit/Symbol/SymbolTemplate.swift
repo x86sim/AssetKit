@@ -89,7 +89,7 @@ public enum SymbolTemplate {
         guard parser.parse() else {
             throw SymbolError.noSymbolsGroup(asset: asset)
         }
-        guard let symbols = delegate.symbols else {
+        guard let symbols = delegate.symbols ?? delegate.layerParent else {
             throw SymbolError.noSymbolsGroup(asset: asset)
         }
         let layers = symbols.children.compactMap { node -> Layer? in
@@ -200,13 +200,16 @@ public enum SymbolTemplate {
                 if id.hasPrefix("Baseline-") { baselineY[sizeClass] = y } else { caplineY[sizeClass] = y }
             }
 
-            if name == "path" {
+            // Basic shapes are paths to actool (Sketch-exported templates draw with rect / polygon / ellipse:
+            // DeTeXt's symbols)
+            if let d = name == "path" ? attrs["d"] : Self.shapePath(name, attrs) {
+                let geometry: Set<String> = name == "path" ? ["d"] : ["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "points", "x1", "y1", "x2", "y2"]
                 // Apple's rewrite keeps editor attributes under their local name, after the plain ones
                 // (IceCubes' rocket.fill: `sodipodi:nodetypes` becomes a trailing `nodetypes`).
-                let attributes = attrs.filter { $0.key != "d" && $0.key != "id" }
+                let attributes = attrs.filter { !geometry.contains($0.key) && $0.key != "id" }
                     .sorted { ($0.key.contains(":") ? 1 : 0, $0.key) < ($1.key.contains(":") ? 1 : 0, $1.key) }
                     .map { (name: String($0.key.split(separator: ":").last!), value: $0.value) }
-                push(Node(id: id, translation: translation, strokeHalfWidth: strokeHalf, pathData: attrs["d"], attributes: attributes, children: []))
+                push(Node(id: id, translation: translation, strokeHalfWidth: strokeHalf, pathData: d, attributes: attributes, children: []))
                 return
             }
             if name == "g" {
@@ -232,6 +235,54 @@ public enum SymbolTemplate {
             if node.id == "Symbols" {
                 symbols = node
             }
+            // Templates exported without a Symbols group (Sketch, DeTeXt's symbols): the group holding the
+            // weight layers ("Regular-M") stands in for it, as actool reads them
+            if layerParent == nil, node.children.contains(where: { Self.isWeightLayer($0.id) }) {
+                layerParent = node
+                if symbolsTranslation == (0, 0) { symbolsTranslation = node.translation ?? (0, 0) }
+            }
+        }
+
+        var layerParent: Node?
+
+        /// Path data of an SVG basic shape (rect, circle, ellipse, polygon, polyline, line); nil for other elements
+        static func shapePath(_ name: String, _ a: [String: String]) -> String? {
+            func n(_ key: String) -> Double? { a[key].flatMap { Double($0.replacingOccurrences(of: "px", with: "")) } }
+            let f = { (v: Double) in String(v) }
+            switch name {
+            case "rect":
+                guard let w = n("width"), let h = n("height"), w > 0, h > 0 else { return nil }
+                let x = n("x") ?? 0, y = n("y") ?? 0
+                let rx = min(n("rx") ?? n("ry") ?? 0, w / 2), ry = min(n("ry") ?? n("rx") ?? 0, h / 2)
+                guard rx > 0, ry > 0 else {
+                    return "M\(f(x)),\(f(y)) L\(f(x + w)),\(f(y)) L\(f(x + w)),\(f(y + h)) L\(f(x)),\(f(y + h)) Z"
+                }
+                let arc = "A\(f(rx)),\(f(ry)) 0 0 1 "
+                return "M\(f(x + rx)),\(f(y)) L\(f(x + w - rx)),\(f(y)) \(arc)\(f(x + w)),\(f(y + ry)) "
+                    + "L\(f(x + w)),\(f(y + h - ry)) \(arc)\(f(x + w - rx)),\(f(y + h)) L\(f(x + rx)),\(f(y + h)) "
+                    + "\(arc)\(f(x)),\(f(y + h - ry)) L\(f(x)),\(f(y + ry)) \(arc)\(f(x + rx)),\(f(y)) Z"
+            case "circle", "ellipse":
+                let rx = name == "circle" ? n("r") : n("rx"), ry = name == "circle" ? n("r") : n("ry")
+                guard let rx, let ry, rx > 0, ry > 0 else { return nil }
+                let cx = n("cx") ?? 0, cy = n("cy") ?? 0
+                let arc = "A\(f(rx)),\(f(ry)) 0 1 1 "
+                return "M\(f(cx - rx)),\(f(cy)) \(arc)\(f(cx + rx)),\(f(cy)) \(arc)\(f(cx - rx)),\(f(cy)) Z"
+            case "polygon", "polyline":
+                let v = (a["points"] ?? "").split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\n" }).compactMap { Double($0) }
+                guard v.count >= 4 else { return nil }
+                let points = stride(from: 0, to: v.count - 1, by: 2).map { "\(f(v[$0])),\(f(v[$0 + 1]))" }
+                return "M" + points.joined(separator: " L") + (name == "polygon" ? " Z" : "")
+            case "line":
+                guard let x1 = n("x1"), let y1 = n("y1"), let x2 = n("x2"), let y2 = n("y2") else { return nil }
+                return "M\(f(x1)),\(f(y1)) L\(f(x2)),\(f(y2))"
+            default:
+                return nil
+            }
+        }
+
+        static func isWeightLayer(_ id: String?) -> Bool {
+            guard let id, let dash = id.lastIndex(of: "-") else { return false }
+            return SymbolTemplate.weightTokens[String(id[..<dash])] != nil && ["S", "M", "L"].contains(String(id[id.index(after: dash)...]))
         }
 
         private func push(_ node: Node) {

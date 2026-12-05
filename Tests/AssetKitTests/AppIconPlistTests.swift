@@ -57,8 +57,8 @@ struct AppIconPlistTests {
         #expect(files?.contains("\(basename)60x60") == true)
     }
 
-    @Test("Rejects appicon entry missing filename")
-    func missingFilenameThrows() throws {
+    @Test("Skips an unassigned slot, as actool 27.2 does")
+    func missingFilenameSkipped() throws {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppIcon-\(UUID().uuidString).appiconset", isDirectory: true)
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -78,9 +78,7 @@ struct AppIconPlistTests {
             from: Data(contentsOf: tmp.appendingPathComponent("Contents.json"))
         )
         let appIcon = LoadedAppIcon(name: "AppIcon", directory: tmp, contents: contents)
-        #expect(throws: XCAssetCompilerError.self) {
-            _ = try AppIconPlistEmitter.emit(appIcon)
-        }
+        #expect(try AppIconPlistEmitter.emit(appIcon).iconFiles.isEmpty)
     }
 }
 

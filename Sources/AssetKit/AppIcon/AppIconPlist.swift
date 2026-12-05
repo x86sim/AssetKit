@@ -25,9 +25,8 @@ enum AppIconPlistEmitter {
         var allFiles: [IconFile] = []
 
         for image in appIcon.contents.images {
-            guard let filename = image.filename, !filename.isEmpty else {
-                throw XCAssetCompilerError.appIconSizeMissing(asset: appIcon.name, size: image.size)
-            }
+            // an unassigned slot: actool 27.2 skips it without a word (ARTetris, Moonlight, Backyard Birds)
+            guard let filename = image.filename, !filename.isEmpty else { continue }
             let src = appIcon.directory.appendingPathComponent(filename)
             guard FileManager.default.fileExists(atPath: src.path) else {
                 throw XCAssetCompilerError.missingReferencedFile(asset: appIcon.name, filename: filename)

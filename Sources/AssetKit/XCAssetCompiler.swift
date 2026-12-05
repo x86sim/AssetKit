@@ -163,13 +163,28 @@ public struct XCAssetCompiler: Sendable {
 
         var renditions: [Rendition] = []
 
+        // Image rasters at scales the platform's screens have: tvOS 1x and 2x, watchOS and visionOS 2x (actool
+        // 27.2: Moonlight's and Yattee's tvOS @3x PNGs, Backyard Birds' watch PDF rasters); a set with none of those
+        // keeps what it has
+        let screenScales: Set<Scale>? = switch platform {
+        case let p where p.hasPrefix("appletv"): [.x1, .x2]
+        case let p where p.hasPrefix("watch"), let p where p.hasPrefix("xr"): [.x2]
+        default: nil
+        }
         for imageSet in loaded.imageSets {
-            renditions.append(contentsOf: try ImageRenderer.renditions(
+            var images = try ImageRenderer.renditions(
                 for: imageSet,
                 svgRasterizer: svgRasterizer,
                 pdfRasterizer: pdfRasterizer,
                 heicDecoder: heicDecoder
-            ))
+            )
+            if let screenScales, images.contains(where: { $0.scale.map(screenScales.contains) == true }) {
+                images.removeAll { image in
+                    guard case .bitmap = image.body, let scale = image.scale else { return false }
+                    return !screenScales.contains(scale)
+                }
+            }
+            renditions.append(contentsOf: images)
         }
         for colorSet in loaded.colorSets {
             renditions.append(contentsOf: try ColorRenderer.renditions(for: colorSet))
@@ -211,9 +226,12 @@ public struct XCAssetCompiler: Sendable {
                 )
             } else {
                 var looseFiles: [LooseFile] = []
-                for file in plist.iconFiles {
+                // home-screen slots only: no loose App Store (ios-marketing) or CarPlay files (actool 27.2, xDrip)
+                for file in plist.iconFiles where file.idiom == .iphone || file.idiom == .ipad {
                     let suffix = file.scale == 1 ? "" : "@\(file.scale)x"
-                    let target = "\(file.outputName)\(suffix).png"
+                    // iPad slots are "~ipad" files (actool 27.2: xDrip's AppIcon20x20@2x~ipad.png beside the
+                    // iPhone AppIcon20x20@2x.png)
+                    let target = "\(file.outputName)\(suffix)\(file.idiom == .ipad ? "~ipad" : "").png"
                     let data = try Data(contentsOf: file.sourceURL)
                     looseFiles.append(LooseFile(name: target, data: data))
                 }
@@ -246,7 +264,10 @@ public struct XCAssetCompiler: Sendable {
         // primary (CatalogLoader.appIcon(named:)); it is not also its own
         // alternate (that wrote its renditions twice, with identical keys).
         let primaryName = iconComposer == nil ? loaded.appIcon(named: appIconName)?.name : appIconName
-        let alternateAppIcons = loaded.alternateAppIcons(primary: appIconName).filter { $0.name != primaryName }
+        // An Icon Composer alternate wins over a same-named app icon set (Home Assistant's AppIcon.icon and
+        // AppIcon.appiconset: actool 27.2 lists "AppIcon" once)
+        let alternateAppIcons = loaded.alternateAppIcons(primary: appIconName)
+            .filter { set in set.name != primaryName && !alternateIconComposers.contains { $0.name == set.name } }
         var alternates = alternateAppIcons.map(\.name)
         // Each alternate .appiconset renders its own renditions into the car.
         // Apple's partial plist doesn't carry CFBundleIconFiles for them
