@@ -31,9 +31,11 @@ enum AppIconPlistEmitter {
             guard FileManager.default.fileExists(atPath: src.path) else {
                 throw XCAssetCompilerError.missingReferencedFile(asset: appIcon.name, filename: filename)
             }
-            guard let (w, _) = image.pointSize, let scale = image.scale?.factor else {
+            guard let (w, _) = image.pointSize else {
                 throw XCAssetCompilerError.appIconSizeMissing(asset: appIcon.name, size: image.size)
             }
+            // no scale: 1x, as actool 27.2 reads a single-size slot (1024x1024 universal, pISSStream)
+            let scale = image.scale?.factor ?? 1
             let bundleName = "\(appIcon.name)\(formatSize(w))x\(formatSize(w))"
             let entry = IconFile(
                 idiom: image.idiom,
