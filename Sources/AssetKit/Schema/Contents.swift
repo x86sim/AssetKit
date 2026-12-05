@@ -138,7 +138,7 @@ struct CatalogContents: Codable, Sendable {
         }
 
         /// Apple's actool reads the info block loosely: exporters write the version as a string ("1", Zeplin) and
-        /// may leave out the author
+        /// may leave out the author; a Contents.json without it (Swiftfin's image stack layers) is read too
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             if let v = try? c.decode(Int.self, forKey: .version) {
@@ -149,7 +149,7 @@ struct CatalogContents: Codable, Sendable {
             author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         }
     }
-    var info: Info
+    var info: Info?
 }
 
 /// `.symbolset` Contents.json: one symbol template SVG per entry.
@@ -194,7 +194,7 @@ struct ImageSetContents: Codable, Sendable {
     }
     var images: [Image]
     var properties: Properties?
-    var info: CatalogContents.Info
+    var info: CatalogContents.Info?
 }
 
 struct AppIconContents: Codable, Sendable {
@@ -216,7 +216,7 @@ struct AppIconContents: Codable, Sendable {
         }
     }
     var images: [Image]
-    var info: CatalogContents.Info
+    var info: CatalogContents.Info?
 }
 
 struct ColorSetContents: Codable, Sendable {
@@ -305,7 +305,7 @@ struct ColorSetContents: Codable, Sendable {
     }
 
     var colors: [ColorEntry]
-    var info: CatalogContents.Info
+    var info: CatalogContents.Info?
 }
 
 /// tvOS `.brandassets` Contents.json: the app icon image stacks and Top

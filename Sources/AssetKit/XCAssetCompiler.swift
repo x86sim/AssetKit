@@ -260,6 +260,16 @@ public struct XCAssetCompiler: Sendable {
                 looseFiles: [])
         }
 
+        // tvOS .imagestacks outside a .brandassets (Swiftfin's alternate icons): each one compiles as a tv stack
+        // under its own name, with or without --alternate-app-icon (actool 27.2).
+        if platform == "appletvos" || platform == "appletvsimulator" {
+            for stack in loaded.imageStacks {
+                renditions.append(contentsOf: try BrandAssetsCompiler.compileStandalone(
+                    name: stack.name, directory: stack.directory,
+                    svgRasterizer: svgRasterizer, pdfRasterizer: pdfRasterizer, heicDecoder: heicDecoder))
+            }
+        }
+
         // Without --app-icon, a catalog with one appiconset uses it as the
         // primary (CatalogLoader.appIcon(named:)); it is not also its own
         // alternate (that wrote its renditions twice, with identical keys).

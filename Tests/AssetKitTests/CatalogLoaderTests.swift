@@ -58,8 +58,10 @@ struct CatalogLoaderTests {
     func looseInfo() throws {
         let json = #"{ "images": [], "info": { "version": "1", "author": "zeplin" } }"#
         let a = try JSONDecoder().decode(CatalogContents.self, from: Data(json.utf8))
-        #expect(a.info.version == 1 && a.info.author == "zeplin")
+        #expect(a.info?.version == 1 && a.info?.author == "zeplin")
         let b = try JSONDecoder().decode(CatalogContents.self, from: Data(#"{ "info": { "version": 1 } }"#.utf8))
-        #expect(b.info.version == 1 && b.info.author == "")
+        #expect(b.info?.version == 1 && b.info?.author == "")
+        let c = try JSONDecoder().decode(CatalogContents.self, from: Data("{}".utf8))
+        #expect(c.info == nil)
     }
 }

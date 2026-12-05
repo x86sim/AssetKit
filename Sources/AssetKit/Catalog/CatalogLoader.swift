@@ -11,14 +11,14 @@ struct LoadedCatalog: Sendable {
     var appIcons: [LoadedAppIcon]
     /// Every tvOS `.brandassets` (layered app icon + Top Shelf images).
     var brandAssets: [LoadedBrandAssets] = []
+    /// tvOS `.imagestack`s outside any `.brandassets` (Swiftfin's alternate icons).
+    var imageStacks: [LoadedImageStack] = []
 
-    /// The `.brandassets` named `appIconName`, or the catalog's only one
-    /// when no name is given.
+    /// The `.brandassets` named `appIconName`. Without --app-icon none compiles, not even a catalog's only one
+    /// (actool 27.2; its standalone `.imagestack`s still do).
     func brandAssets(named appIconName: String?) -> LoadedBrandAssets? {
-        if let appIconName {
-            return brandAssets.first(where: { $0.name == appIconName })
-        }
-        return brandAssets.count == 1 ? brandAssets[0] : nil
+        guard let appIconName else { return nil }
+        return brandAssets.first(where: { $0.name == appIconName })
     }
 
     /// The primary `.appiconset`: the one named `appIconName`. When no name
@@ -69,6 +69,11 @@ struct LoadedBrandAssets: Sendable {
     var contents: BrandAssetsContents
 }
 
+struct LoadedImageStack: Sendable {
+    var name: String
+    var directory: URL
+}
+
 struct LoadedAppIcon: Sendable {
     var name: String
     var directory: URL
@@ -92,6 +97,7 @@ struct CatalogLoader: Sendable {
         var symbolSets: [LoadedSymbolSet] = []
         var appIcons: [LoadedAppIcon] = []
         var brandAssets: [LoadedBrandAssets] = []
+        var imageStacks: [LoadedImageStack] = []
 
         try walk(url, prefix: "", fileManager: fm) { entry, prefix in
             let ext = entry.pathExtension
@@ -115,6 +121,8 @@ struct CatalogLoader: Sendable {
             case "brandassets":
                 let contents = try decode(BrandAssetsContents.self, at: entry, decoder: decoder)
                 brandAssets.append(LoadedBrandAssets(name: name, directory: entry, contents: contents))
+            case "imagestack":
+                imageStacks.append(LoadedImageStack(name: name, directory: entry))
             default:
                 if !ext.isEmpty {
                     throw XCAssetCompilerError.unsupportedAssetType("\(name).\(ext)")
@@ -128,7 +136,8 @@ struct CatalogLoader: Sendable {
             colorSets: colorSets,
             symbolSets: symbolSets,
             appIcons: appIcons,
-            brandAssets: brandAssets
+            brandAssets: brandAssets,
+            imageStacks: imageStacks
         )
     }
 
@@ -162,7 +171,7 @@ struct CatalogLoader: Sendable {
             let values = try child.resourceValues(forKeys: [.isDirectoryKey])
             guard values.isDirectory == true else { continue }
             let ext = child.pathExtension
-            if ["imageset", "colorset", "appiconset", "symbolset", "brandassets"].contains(ext) {
+            if ["imageset", "colorset", "appiconset", "symbolset", "brandassets", "imagestack"].contains(ext) {
                 try visit(child, prefix)
             } else {
                 let namespaced = providesNamespace(child)
