@@ -14,6 +14,32 @@ enum ImageRenderer {
         var out: [Rendition] = []
         for image in set.contents.images {
             guard let filename = image.filename, !filename.isEmpty else { continue }
+            let properties = set.contents.properties
+            let intent: BitmapBody.RenderingIntent = switch properties?.templateRenderingIntent {
+            case "template": .template
+            case "original": .original
+            case "automatic": .automatic
+            default: .unspecified
+            }
+            let preserves = properties?.preservesVectorRepresentation ?? false
+            let first = out.count
+            defer {
+                let direction: UInt16? = switch image.languageDirection {
+                case "left-to-right": 5
+                case "right-to-left": 4
+                default: nil
+                }
+                let both = Set(set.contents.images.compactMap(\.languageDirection)).count > 1
+                for i in first..<out.count {
+                    out[i].direction = direction
+                    out[i].flippable = direction != nil && !both
+                    // a bitmap's template-rendering-intent (PNG / HEIC; vector rasters already carry it)
+                    if case .bitmap(var body) = out[i].body, !body.derivedFromVector {
+                        body.renderingIntent = intent
+                        out[i].body = .bitmap(body)
+                    }
+                }
+            }
             let src = set.directory.appendingPathComponent(filename)
             guard FileManager.default.fileExists(atPath: src.path) else {
                 throw XCAssetCompilerError.missingReferencedFile(asset: set.name, filename: filename)
@@ -22,7 +48,9 @@ enum ImageRenderer {
                 throw XCAssetCompilerError.unsupportedAssetType(filename)
             }
             let bytes = try Data(contentsOf: src)
-            let appearance = image.appearances?.first { $0.darkLuminosity }
+            // an explicit "light" entry keys UIAppearanceLight (actool 27.2: Signal's backups-error), "contrast"
+            // "high" the increased-contrast appearances (Element X's colors)
+            let appearance = Appearance.resolve(image.appearances)
             switch format {
             case .png:
                 let ctx = PNGSource.Context(
@@ -40,7 +68,9 @@ enum ImageRenderer {
                     assetName: set.name,
                     idiom: image.idiom,
                     appearance: appearance,
-                    filename: filename
+                    filename: filename,
+                    preservesVectorRepresentation: preserves,
+                    renderingIntent: intent
                 )
                 out.append(contentsOf: try SVGSource.renditions(
                     bytes: bytes,
@@ -72,20 +102,12 @@ enum ImageRenderer {
                     decoder: heicDecoder
                 ))
             case .pdf:
-                let properties = set.contents.properties
-                let intent: BitmapBody.RenderingIntent = switch properties?
-                    .templateRenderingIntent {
-                case "template": .template
-                case "original": .original
-                case "automatic": .automatic
-                default: .unspecified
-                }
                 let ctx = PDFSource.Context(
                     assetName: set.name,
                     idiom: image.idiom,
                     appearance: appearance,
                     filename: filename,
-                    preservesVectorRepresentation: properties?.preservesVectorRepresentation ?? false,
+                    preservesVectorRepresentation: preserves,
                     renderingIntent: intent
                 )
                 out.append(contentsOf: try PDFSource.renditions(

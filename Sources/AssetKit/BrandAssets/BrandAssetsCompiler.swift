@@ -96,7 +96,7 @@ enum BrandAssetsCompiler {
                     let factor = image.scale?.factor ?? 1
                     bitmaps[factor] = DecodedLayer(width: Int(decoded.width), height: Int(decoded.height), pixels: decoded.bgra8)
                 }
-                layers.append((UInt16(FacetKeys.nameHash(name) & 0xFFFF), bitmaps))
+                layers.append((FacetKeys.identifier(name), bitmaps))
             }
             guard !layers.isEmpty else { continue }
             if primaryName == nil { primaryName = stackName }

@@ -96,6 +96,16 @@ struct CARReader {
             .map { _, csi in (le32(csi, 12), le32(csi, 16)) }
     }
 
+    /// CSI rendition flags of every rendition of the named asset
+    func csiFlags(named asset: String) throws -> [UInt32] {
+        let format = try keyFormat
+        guard let identifier = try facets[asset]?[17],
+              let at = format.firstIndex(of: 17) else { return [] }
+        return try tree("RENDITIONS")
+            .filter { key, _ in le16(key, 2 * at) == identifier }
+            .map { _, csi in le32(csi, 8) }
+    }
+
     /// Facet name -> BITMAPKEYS descriptor words.
     var bitmapKeys: [String: [UInt32]] {
         get throws {
@@ -120,7 +130,7 @@ struct CARReader {
     static let attributeNames: [UInt32: String] = [
         1: "Element", 2: "Part", 3: "Size", 7: "Appearance", 8: "Dimension1", 9: "Dimension2",
         11: "Layer", 12: "Scale", 13: "Localization", 15: "Idiom", 16: "Subtype", 17: "Identifier",
-        24: "DisplayGamut", 25: "DeploymentTarget", 26: "GlyphWeight", 27: "GlyphSize",
+        4: "Direction", 24: "DisplayGamut", 25: "DeploymentTarget", 26: "GlyphWeight", 27: "GlyphSize",
     ]
 
     // MARK: BOM

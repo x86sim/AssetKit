@@ -23,6 +23,8 @@ struct RenditionKey: Hashable, Sendable {
     var glyphWeight: UInt16
     var glyphSize: UInt16
     var deploymentTarget: UInt16
+    /// Layout direction token: 5 left-to-right, 4 right-to-left, 0 for images without a language-direction
+    var direction: UInt16 = 0
 
     /// CoreUI element IDs that v1 emits. Values dumped from reference
     /// `Assets.car` produced by actool (Xcode 26 / CoreUI 970).
@@ -75,10 +77,11 @@ struct RenditionKey: Hashable, Sendable {
         self.glyphWeight = 0
         self.glyphSize = 0
         self.deploymentTarget = rendition.deploymentTarget ?? 0
+        self.direction = rendition.direction ?? 0
         // Tinted icons re-key their 16-bit gray variant as display-P3
         // (NNW oracle: tint8 gamut token 0, tint16 gamut token 1).
         self.displayGamut = (rendition.gamut == .displayP3) ? 1 : 0
-        self.identifier = UInt16(FacetKeys.nameHash(rendition.name) & 0xFFFF)
+        self.identifier = FacetKeys.identifier(rendition.name)
         switch rendition.body {
         case .symbolVector(let body):
             self.element = Element.bitmap.rawValue
@@ -159,11 +162,11 @@ struct RenditionKey: Hashable, Sendable {
             self.element = Element.bitmap.rawValue
             self.dimension2 = 0
             switch body.format {
-            case .svg:
-                // Imageset SVG lives on the vector-source part; the rasters
-                // sit on Part.image. Icon Composer layers have no rasters, so
-                // the vector itself is keyed as Part.image (oracle 181).
-                self.part = rendition.iconComposerSource
+            case .svg(let preservesVector):
+                // A preserving imageset's SVG lives on the vector-source part, the rasters on Part.image; a
+                // non-preserving one's SVG on Part.image at scale 0, like PDF. Icon Composer layers have no
+                // rasters, so the vector itself is keyed as Part.image (oracle 181).
+                self.part = rendition.iconComposerSource || !preservesVector
                     ? Part.image.rawValue
                     : Part.vectorSource.rawValue
             case .pdf(let preservesVector):
@@ -239,6 +242,7 @@ struct RenditionKey: Hashable, Sendable {
         case .subtype: return subtype
         case .dimension2: return dimension2
         case .dimension1, .size, .layer: return 0
+        case .direction: return direction
         case .deploymentTarget: return deploymentTarget
         case .glyphWeight: return glyphWeight
         case .glyphSize: return glyphSize

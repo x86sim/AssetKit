@@ -88,8 +88,10 @@ enum BOMTree {
     /// Branch page over leaves (actool 27.0, Mastodon's 714-rendition car): `count` = children - 1
     /// pairs (child page, key block of that child's last entry), then the last child's page id
     /// in the slot a leaf leaves zero, then the separator keys inline.
+    /// Variable-length-key trees (FACETKEYS) keep their separator keys in the key blocks only
+    /// (`inlineKeys` false), like their leaves.
     static func branch(children: [UInt32], separatorKeys: [Data], separatorKeyBlockIDs: [UInt32],
-                       blockSize: UInt32) -> Data {
+                       blockSize: UInt32, inlineKeys: Bool = true) -> Data {
         precondition(children.count == separatorKeys.count + 1 && separatorKeys.count == separatorKeyBlockIDs.count)
         var w = ByteWriter()
         w.writeBE(UInt16(0))
@@ -101,7 +103,7 @@ enum BOMTree {
             w.writeBE(separatorKeyBlockIDs[i])
         }
         w.writeBE(children[children.count - 1])
-        return finishPage(&w, keys: separatorKeys, blockSize: blockSize, inlineKeys: true)
+        return finishPage(&w, keys: separatorKeys, blockSize: blockSize, inlineKeys: inlineKeys)
     }
 
     /// Inline keys (if any), then zeros up to `blockSize` plus the key area: actool reserves the

@@ -353,7 +353,7 @@ struct AppIconSingleSizeAppearancesTests {
         // Apple's 13-token IceCubes car: [appearance, localization, scale,
         // idiom, subtype, glyphWeight, glyphSize, dimension2,
         // deploymentTarget, displayGamut, identifier, element, part].
-        let format = canonicalKeyOrder.filter { $0 != .dimension1 }
+        let format = canonicalKeyOrder.filter { $0 != .dimension1 && $0 != .direction }
         #expect(format.count == 13)
         func slots(_ d: BitmapKeys.Descriptor) -> [UInt32] {
             let data = d.encode()

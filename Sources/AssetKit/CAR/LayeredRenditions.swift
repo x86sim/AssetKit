@@ -40,6 +40,9 @@ struct NamedGradientBody: Sendable {
     /// Full facet names of the stop colors, in order: two stops for a
     /// vertical top/bottom gradient, one for an automatic gradient.
     var stopColorNames: [String]
+    /// The gradient's axis in unit coordinates (icon.json "orientation"), top to bottom by default
+    var start: (x: Float, y: Float) = (0.5, 0)
+    var stop: (x: Float, y: Float) = (0.5, 1)
 }
 
 /// One layer inside an Icon Composer group.
@@ -151,10 +154,9 @@ extension CSIWriter {
         precondition(stopCount == 1 || stopCount == 2, "Icon Composer gradients have one or two stops")
         // Body (IceCubes oracle, system-light 94 bytes):
         // 'ARGG', 2, 1 (linear), stop0 position 0.0, start point (0.5, 0.0),
-        // stop point (0.5, 1.0), 0.0, then per stop: u32 byte length (name +
+        // stop point (0.5, 1.0) (icon.json's orientation when it has one), 0.0, then per stop: u32 byte length (name +
         // NUL), NUL-terminated name, and the stop position (0.0 then 1.0)
-        // before the second name. The (0.5, 0.0)-(0.5, 1.0) line is Apple's
-        // constant vertical axis; the leading/trailing 0.0 words are
+        // before the second name. The leading/trailing 0.0 words are
         // unwritten fields pinned by the fixture.
         // An automatic gradient (actool 27.2) has one stop: 'ARGG', 1, 0,
         // the same axis words, and one name with no stop position (63 bytes
@@ -164,10 +166,10 @@ extension CSIWriter {
         w.writeLE(UInt32(stopCount))
         w.writeLE(UInt32(stopCount - 1))
         w.writeLE(Float(0.0).bitPattern)
-        w.writeLE(Float(0.5).bitPattern)
-        w.writeLE(Float(0.0).bitPattern)
-        w.writeLE(Float(0.5).bitPattern)
-        w.writeLE(Float(1.0).bitPattern)
+        w.writeLE(body.start.x.bitPattern)
+        w.writeLE(body.start.y.bitPattern)
+        w.writeLE(body.stop.x.bitPattern)
+        w.writeLE(body.stop.y.bitPattern)
         w.writeLE(Float(0.0).bitPattern)
         for (index, colorName) in body.stopColorNames.enumerated() {
             let bytes = Array((colorName + "\0").utf8)

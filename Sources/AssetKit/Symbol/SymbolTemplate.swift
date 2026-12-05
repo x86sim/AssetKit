@@ -146,6 +146,33 @@ public enum SymbolTemplate {
             self.asset = asset
         }
 
+        /// Text of the <style> element: CSS class rules ("SF Symbols" templates from Apple's CoreSVG writer style
+        /// their wireframe paths through a class: `.SFSymbolsPreviewWireframe {...stroke-width:0.5}`)
+        private var styleText = ""
+        private var inStyle = false
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if inStyle { styleText += string }
+        }
+
+        /// Half the stroke width a class rule gives (0 without a stroke)
+        private func classStrokeHalfWidth(_ classes: String) -> Double {
+            var half = 0.0
+            for name in classes.split(separator: " ") {
+                guard let start = styleText.range(of: ".\(name) {") ?? styleText.range(of: ".\(name){"),
+                      let end = styleText[start.upperBound...].firstIndex(of: "}") else { continue }
+                var decl: [String: String] = [:]
+                for item in styleText[start.upperBound..<end].split(separator: ";") {
+                    let kv = item.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                    if kv.count == 2 { decl[kv[0]] = kv[1] }
+                }
+                if let stroke = decl["stroke"], stroke != "none" {
+                    half = max(half, (decl["stroke-width"].flatMap(Double.init) ?? 1) / 2)
+                }
+            }
+            return half
+        }
+
         func parser(
             _ parser: XMLParser,
             didStartElement name: String,
@@ -155,7 +182,8 @@ public enum SymbolTemplate {
         ) {
             let id = attrs["id"]
             let translation = attrs["transform"].flatMap(parseTranslate)
-            let strokeHalf = parseStrokeHalfWidth(attrs)
+            let strokeHalf = max(parseStrokeHalfWidth(attrs), attrs["class"].map(classStrokeHalfWidth) ?? 0)
+            inStyle = name == "style"
 
             if name == "g", id == "Symbols" {
                 symbolsTranslation = translation ?? (0, 0)
@@ -194,6 +222,7 @@ public enum SymbolTemplate {
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+            inStyle = false
             guard let node = stack.popLast() else { return }
             if !stack.isEmpty {
                 stack[stack.count - 1].children.append(node)
@@ -209,13 +238,18 @@ public enum SymbolTemplate {
             stack.append(node)
         }
 
+        /// `translate(x y)`, or a translation-only `matrix(1 0 0 1 x y)` (CoreSVG-written templates place each
+        /// weight's group so; Signal's filter.increment symbols)
         func parseTranslate(_ raw: String) -> (dx: Double, dy: Double)? {
-            guard raw.hasPrefix("translate") else { return nil }
             let inner = raw.drop { $0 != "(" }.dropFirst()
             let parts = inner.prefix { $0 != ")" }
                 .split(whereSeparator: { $0 == "," || $0 == " " })
                 .compactMap { Double($0) }
-            guard !parts.isEmpty else { return nil }
+            if raw.hasPrefix("matrix") {
+                guard parts.count == 6, parts[0] == 1, parts[1] == 0, parts[2] == 0, parts[3] == 1 else { return nil }
+                return (parts[4], parts[5])
+            }
+            guard raw.hasPrefix("translate"), !parts.isEmpty else { return nil }
             return (parts[0], parts.count > 1 ? parts[1] : 0)
         }
 

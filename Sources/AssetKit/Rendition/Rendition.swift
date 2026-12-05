@@ -44,6 +44,11 @@ struct Rendition: Sendable {
     /// slot zero (Apple NNW oracle: only symbol and their packed renditions
     /// carry 5).
     var deploymentTarget: UInt16? = nil
+    /// An imageset entry's "language-direction": 5 left-to-right, 4 right-to-left. actool keys the rendition
+    /// with it, and flags the CSI flippable (0x40) when the set has no image for the other direction (UIKit then
+    /// mirrors this one; Signal's person-reply-light has both and no flag).
+    var direction: UInt16? = nil
+    var flippable = false
     var body: Body
 }
 
@@ -269,7 +274,9 @@ struct PreservedSourceBody: Sendable {
     /// these in the enum makes it unrepresentable to construct a JPEG body
     /// without dimensions.
     enum Format: Sendable {
-        case svg
+        /// SVG source; `preservesVector` picks the key slot as for PDF (actool 27.2 probe: an SVG imageset without
+        /// preserves-vector-representation keeps its SVG in the generic-image part at scale 0)
+        case svg(preservesVector: Bool)
         case jpeg(width: UInt32, height: UInt32)
         /// HEIC/HEIF source preserved verbatim. Like JPEG, the TVL carries
         /// the decoded pixel dimensions (sniffed from the decoder's PNG

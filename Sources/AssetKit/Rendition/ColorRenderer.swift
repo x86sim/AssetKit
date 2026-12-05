@@ -32,7 +32,9 @@ enum ColorRenderer {
     static func renditions(for set: LoadedColorSet) throws -> [Rendition] {
         var out: [Rendition] = []
         for entry in set.contents.colors {
-            let appearance = entry.appearances?.first { $0.darkLuminosity }
+            // an explicit "light" entry keys UIAppearanceLight (actool 27.2: Signal's backups-error), "contrast"
+            // "high" the increased-contrast appearances (Element X's colors)
+            let appearance = Appearance.resolve(entry.appearances)
             if let systemName = entry.color.reference {
                 // actool resolves the reference to a per-system-color,
                 // per-appearance placeholder in the color's own space.

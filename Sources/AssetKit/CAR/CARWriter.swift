@@ -113,16 +113,11 @@ struct CARWriter: Sendable {
         // variable-length keys go external-only with trailer -1.
         let facetKeysInline = Set(facetData.map { $0.key.count }).count <= 1
         let facetTrailer = facetKeysInline ? (facetData.first?.key.count ?? 0) : -1
-        bom.addBlock(BOMTree.header(
-            leafBlockID: facetTree.value, blockSize: BOMTree.defaultBlockSize,
-            pathCount: facetData.count, isInternal: false,
-            keyTrailerLength: facetTrailer))
-        bom.addBlock(BOMTree.leafExternal(
-            sorted: facetData,
-            keyBlockIDs: facetDataIDs.map { $0.key },
-            valueBlockIDs: facetDataIDs.map { $0.value },
-            blockSize: BOMTree.defaultBlockSize,
-            inlineKeys: facetKeysInline))
+        // Header and first leaf are filled in at the end: more facets than a page holds (510) go to
+        // further leaves under a branch, as actool does (Signal's 759 facets: 256 + 503); one
+        // oversized leaf left every name past it unresolvable.
+        bom.addBlock(Data())
+        bom.addBlock(Data())
 
         let appearanceKeysInline = Set(appearanceData.map { $0.key.count }).count <= 1
         let appearanceTrailer = appearanceKeysInline ? (appearanceData.first?.key.count ?? 0) : -1
@@ -193,6 +188,37 @@ struct CARWriter: Sendable {
                 leafBlockID: root, blockSize: 1024,
                 pathCount: bitmapData.count, isInternal: true, keyTrailerLength: 0))
         }
+
+        var facetLeafIDs = [facetTree.value]
+        var facetLeaves: [Range<Int>] = []
+        var facetStart = 0
+        for size in BOMTree.leafSizes(count: facetData.count, blockSize: BOMTree.defaultBlockSize) {
+            facetLeaves.append(facetStart..<facetStart + size)
+            facetStart += size
+        }
+        for _ in facetLeaves.dropFirst() { facetLeafIDs.append(bom.addBlock(Data())) }
+        for (i, range) in facetLeaves.enumerated() {
+            bom.setBlock(facetLeafIDs[i], BOMTree.leafExternal(
+                sorted: Array(facetData[range]),
+                keyBlockIDs: range.map { facetDataIDs[$0].key },
+                valueBlockIDs: range.map { facetDataIDs[$0].value },
+                blockSize: BOMTree.defaultBlockSize,
+                inlineKeys: facetKeysInline,
+                forward: i + 1 < facetLeafIDs.count ? facetLeafIDs[i + 1] : 0,
+                backward: i > 0 ? facetLeafIDs[i - 1] : 0))
+        }
+        var facetRoot = facetLeafIDs[0]
+        if facetLeaves.count > 1 {
+            let lasts = facetLeaves.dropLast().map { $0.upperBound - 1 }
+            facetRoot = bom.addBlock(BOMTree.branch(
+                children: facetLeafIDs, separatorKeys: lasts.map { facetData[$0].key },
+                separatorKeyBlockIDs: lasts.map { facetDataIDs[$0].key }, blockSize: BOMTree.defaultBlockSize,
+                inlineKeys: facetKeysInline))
+        }
+        bom.setBlock(facetTree.key, BOMTree.header(
+            leafBlockID: facetRoot, blockSize: BOMTree.defaultBlockSize,
+            pathCount: facetData.count, isInternal: false,
+            keyTrailerLength: facetTrailer))
 
         var leafIDs = [renditionsTree.value]
         var leaves: [ArraySlice<(entry: (key: Data, value: Data), ids: (key: UInt32, value: UInt32))>] = []
@@ -274,7 +300,7 @@ struct CARWriter: Sendable {
     private func bitmapEntries(layout: CARLayout, keyFormat: [AttributeID]) -> [(key: Data, value: Data)] {
         if classicMacSchema {
             return layout.assets.map { asset in
-                let identifier = UInt32(FacetKeys.nameHash(asset.name) & 0xFFFF)
+                let identifier = UInt32(FacetKeys.identifier(asset.name))
                 return (key: Data([
                     UInt8(truncatingIfNeeded: identifier >> 24),
                     UInt8(truncatingIfNeeded: identifier >> 16),
@@ -290,7 +316,7 @@ struct CARWriter: Sendable {
                 renditions: asset.renditions,
                 keyFormat: keyFormat
             ) else { return nil }
-            let identifier = UInt32(FacetKeys.nameHash(asset.name) & 0xFFFF)
+            let identifier = UInt32(FacetKeys.identifier(asset.name))
             return (key: Data([
                 UInt8(truncatingIfNeeded: identifier >> 24),
                 UInt8(truncatingIfNeeded: identifier >> 16),
@@ -301,6 +327,15 @@ struct CARWriter: Sendable {
     }
 
     private func csiData(for rendition: Rendition) -> Data {
+        var csi = csiBody(for: rendition)
+        // A flippable image sets CSI rendition flag 0x40 (actool 27.2 probe)
+        if rendition.flippable {
+            csi[csi.startIndex + 8] |= 0x40
+        }
+        return csi
+    }
+
+    private func csiBody(for rendition: Rendition) -> Data {
         switch rendition.body {
         case .bitmap(let body):
             let scaleFactor = UInt32(rendition.scale?.factor ?? 1) * 100

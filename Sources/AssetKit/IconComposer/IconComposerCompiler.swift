@@ -46,11 +46,20 @@ public enum IconComposerCompiler {
         var components: [Double]
     }
 
-    /// A resolved fill: a color, two stop colors (vertical gradient), or
+    /// A linear gradient's axis in unit coordinates (icon.json "orientation"); top to bottom when unset.
+    struct GradientAxis: Hashable {
+        var start = (x: 0.5, y: 0.0)
+        var stop = (x: 0.5, y: 1.0)
+        static let vertical = GradientAxis()
+        static func == (a: Self, b: Self) -> Bool { a.start == b.start && a.stop == b.stop }
+        func hash(into h: inout Hasher) { h.combine([start.x, start.y, stop.x, stop.y]) }
+    }
+
+    /// A resolved fill: a color, two stop colors (a linear gradient), or
     /// Icon Composer's automatic gradient from one color.
     enum Fill: Hashable {
         case solid(IconColor)
-        case gradient(IconColor, IconColor)
+        case gradient(IconColor, IconColor, GradientAxis = .vertical)
         /// `{"automatic-gradient": color}`. actool 27.2 writes it as a named
         /// gradient with one stop (the source color); the system derives
         /// the shading at draw time.
@@ -81,6 +90,8 @@ public enum IconComposerCompiler {
         var shadowOpacity: Double
         var shadowKind: String?
         var translucency: [[String: Any]]
+        /// The group's "name" in icon.json (Element X's "Background"): its facet is "<icon>/<name>"
+        var name: String? = nil
     }
 
     struct IconModel {
@@ -149,7 +160,8 @@ public enum IconComposerCompiler {
                 shadowStyle: shadow == nil ? 0 : ((shadow?["kind"] as? String) == "neutral" ? 3 : 2),
                 shadowOpacity: (shadow?["opacity"] as? NSNumber)?.doubleValue ?? 0,
                 shadowKind: shadow?["kind"] as? String,
-                translucency: translucency))
+                translucency: translucency,
+                name: group["name"] as? String))
         }
         var fills = json["fill-specializations"] as? [[String: Any]] ?? []
         if fills.isEmpty, let fill = json["fill"] {
@@ -174,14 +186,14 @@ public enum IconComposerCompiler {
         let values = parts[1].split(separator: ",")
             .compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             .map { ($0 * 1000).rounded() / 1000 }
-        guard values.count == 4 else { return nil }
-        switch parts[0] {
-        case "srgb":
+        // "gray:white,alpha" has two components (Signal's tinted fills: actool 27.2 keeps them as gray colors)
+        switch (parts[0], values.count) {
+        case ("srgb", 4):
             return IconColor(colorSpaceID: 1, components: values)
-        case "display-p3":
+        case ("display-p3", 4):
             return IconColor(colorSpaceID: 3, components: values)
-        case "gray":
-            return IconColor(colorSpaceID: 2, components: [values[0], values[3]])
+        case ("gray", 2):
+            return IconColor(colorSpaceID: 2, components: values)
         default:
             return nil
         }
@@ -261,7 +273,15 @@ public enum IconComposerCompiler {
         }
         if let stops = dict["linear-gradient"] as? [String], stops.count >= 2,
            let top = parseColor(stops[0]), let bottom = parseColor(stops[1]) {
-            return Fill.gradient(top, bottom)
+            var axis = GradientAxis.vertical
+            if let o = dict["orientation"] as? [String: Any] {
+                func point(_ key: String, _ d: (x: Double, y: Double)) -> (x: Double, y: Double) {
+                    let p = o[key] as? [String: Any]
+                    return ((p?["x"] as? NSNumber)?.doubleValue ?? d.x, (p?["y"] as? NSNumber)?.doubleValue ?? d.y)
+                }
+                axis = GradientAxis(start: point("start", axis.start), stop: point("stop", axis.stop))
+            }
+            return Fill.gradient(top, bottom, axis)
         }
         if background, let color = dict["automatic-gradient"] as? String {
             return parseColor(color).map { Fill.automaticGradient($0) }
@@ -403,17 +423,17 @@ public enum IconComposerCompiler {
             return name
         }
 
-        var gradientFacets: [(facet: String, stops: [IconColor])] = []
+        var gradientFacets: [(facet: String, stops: [IconColor], axis: GradientAxis)] = []
         func presetSlot(_ preset: String) -> String {
             let fill = presetFill(preset)!
-            if case .gradient(let top, let bottom) = fill {
+            if case .gradient(let top, let bottom, _) = fill {
                 if let known = gradientFacets.first(where: { $0.stops == [top, bottom] })?.facet {
                     return known
                 }
                 _ = colorSlot(top)
                 _ = colorSlot(bottom)
                 let facet = "\(input.name)_Assets/\(preset)"
-                gradientFacets.append((facet, [top, bottom]))
+                gradientFacets.append((facet, [top, bottom], .vertical))
                 return facet
             }
             fatalError("preset fills are gradients")
@@ -426,15 +446,15 @@ public enum IconComposerCompiler {
             switch fill {
             case .solid(let c):
                 name = colorSlot(c)
-            case .gradient(let top, let bottom):
+            case .gradient(let top, let bottom, let axis):
                 _ = colorSlot(top)
                 _ = colorSlot(bottom)
                 name = "\(input.name)_Assets/Gradient-\(gradientFacets.count + 1)"
-                gradientFacets.append((name, [top, bottom]))
+                gradientFacets.append((name, [top, bottom], axis))
             case .automaticGradient(let color):
                 _ = colorSlot(color)
                 name = "\(input.name)_Assets/Gradient-\(gradientFacets.count + 1)"
-                gradientFacets.append((name, [color]))
+                gradientFacets.append((name, [color], .vertical))
             }
             fillNames[fill] = name
             return name
@@ -480,7 +500,7 @@ public enum IconComposerCompiler {
         for imageName in images.keys.sorted() {
             let stem = facetStem(imageName)
             let facet = "\(input.name)_Assets/\(stem)"
-            imageIdentifiers[stem] = UInt16(FacetKeys.nameHash(facet) & 0xFFFF)
+            imageIdentifiers[stem] = FacetKeys.identifier(facet)
             if let svg = svgSources[imageName] {
                 // Apple stores Icon Composer SVG layers as scale-free vectors
                 // (CSI name image.svg, 0x0). A raster here makes assetutil SIGSEGV.
@@ -488,7 +508,7 @@ public enum IconComposerCompiler {
                     name: facet, idiom: .universal, scale: .x1, appearance: nil,
                     iconComposerSource: true,
                     body: .preservedSource(PreservedSourceBody(
-                        format: .svg, sourceData: svg, renditionName: "image.svg"))))
+                        format: .svg(preservesVector: true), sourceData: svg, renditionName: "image.svg"))))
             } else {
                 let image = images[imageName]!
                 imageRenditions.append(Rendition(
@@ -506,8 +526,9 @@ public enum IconComposerCompiler {
         var groupRenditions: [Rendition] = []
         var groupFacets: [(facet: String, identifier: UInt16, group: Group)] = []
         for (index, group) in model.groups.enumerated() {
-            let facet = index == 0 ? "\(input.name)/Group" : "\(input.name)/Group \(index + 1)"
-            groupFacets.append((facet, UInt16(FacetKeys.nameHash(facet) & 0xFFFF), group))
+            let facet = group.name.map { "\(input.name)/\($0)" }
+                ?? (index == 0 ? "\(input.name)/Group" : "\(input.name)/Group \(index + 1)")
+            groupFacets.append((facet, FacetKeys.identifier(facet), group))
             for appearance in appearances {
                 let layers = group.layers.reversed().map { layer -> IconGroupLayer in
                     let image = images[layer.imageName]!
@@ -542,7 +563,7 @@ public enum IconComposerCompiler {
         // (topmost first — oracle order for two groups).
         var stackRenditions: [Rendition] = []
         for (appearance, backgroundName) in zip(appearances, backgroundNames) {
-            let backgroundIdentifier = UInt16(FacetKeys.nameHash(backgroundName) & 0xFFFF)
+            let backgroundIdentifier = FacetKeys.identifier(backgroundName)
             // A solid background is a color facet (part 217), else a gradient (247).
             let solid = if case .solid = backgroundFill(model, appearance: appearance) { true } else { false }
             var children = [IconStackChild(
@@ -611,7 +632,9 @@ public enum IconComposerCompiler {
                 name: gradient.facet, idiom: .universal, scale: .x1,
                 iconComposerSource: true,
                 body: .namedGradient(NamedGradientBody(
-                    stopColorNames: gradient.stops.map { colorNames[$0]! }))))
+                    stopColorNames: gradient.stops.map { colorNames[$0]! },
+                    start: (Float(gradient.axis.start.x), Float(gradient.axis.start.y)),
+                    stop: (Float(gradient.axis.stop.x), Float(gradient.axis.stop.y))))))
         }
 
         if input.platform == "macosx" {

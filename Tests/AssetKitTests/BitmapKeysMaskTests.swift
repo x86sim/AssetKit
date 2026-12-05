@@ -11,7 +11,7 @@ import Testing
 struct BitmapKeysMaskTests {
     /// [appearance, localization, scale, idiom, subtype, glyphWeight, glyphSize,
     ///  dimension2, deploymentTarget, displayGamut, identifier, element, part]
-    private let format = canonicalKeyOrder.filter { $0 != .dimension1 }
+    private let format = canonicalKeyOrder.filter { $0 != .dimension1 && $0 != .direction }
 
     private func words(_ descriptor: BitmapKeys.Descriptor) -> [UInt32] {
         let data = descriptor.encode()

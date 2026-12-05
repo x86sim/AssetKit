@@ -498,7 +498,7 @@ enum GlassRender {
             let (top, bottom): (C.IconColor, C.IconColor)
             switch fill {
             case .solid(let c): (top, bottom) = (c, c)
-            case .gradient(let a, let b): (top, bottom) = (a, b)
+            case .gradient(let a, let b, _): (top, bottom) = (a, b)
             // actool 27.2 shades an automatic gradient from its color (a
             // lighter top for a dark color); the flat image uses the color.
             case .automaticGradient(let c): (top, bottom) = (c, c)
@@ -540,7 +540,7 @@ enum GlassRender {
                         let c: (Float, Float, Float, Float)
                         switch fill {
                         case .solid(let s), .automaticGradient(let s): c = p3(s)
-                        case .gradient(let a, let b):
+                        case .gradient(let a, let b, _):
                             let p = p3(a), q = p3(b), e = t * t * (3 - 2 * t)
                             let al = p.3 + (q.3 - p.3) * e, k = 1 / max(al, 1e-6)
                             c = ((p.0 * p.3 + (q.0 * q.3 - p.0 * p.3) * e) * k, (p.1 * p.3 + (q.1 * q.3 - p.1 * p.3) * e) * k,

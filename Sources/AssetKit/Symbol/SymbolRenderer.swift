@@ -105,7 +105,7 @@ enum SymbolRenderer {
             throw XCAssetCompilerError.missingReferencedFile(asset: set.name, filename: set.filename)
         }
         let template = try SymbolTemplate.parse(svgData, asset: set.name, filename: set.filename)
-        let identifier = UInt16(FacetKeys.nameHash(set.name) & 0xFFFF)
+        let identifier = FacetKeys.identifier(set.name)
         let scale = Double(referencePointSize) / templateSize
 
         var vectors: [Rendition] = []

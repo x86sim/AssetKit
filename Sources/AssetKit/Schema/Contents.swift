@@ -88,10 +88,31 @@ struct Appearance: Codable, Sendable, Hashable {
     /// tinted icons at 10 (ISAppearanceTintable). Icon Composer layered
     /// renditions key light variants explicitly at 4 (IceCubes oracle).
     var keyToken: UInt16? {
+        if appearance == "contrast" {
+            switch value {
+            case "high": return AppearanceKeys.highContrastAny
+            case "high-dark": return AppearanceKeys.highContrastDark
+            case "high-light": return AppearanceKeys.highContrastLight
+            default: return nil
+            }
+        }
         if darkLuminosity { return AppearanceKeys.dark }
         if tintedLuminosity { return AppearanceKeys.tintable }
         if lightLuminosity { return AppearanceKeys.light }
         return nil
+    }
+
+    /// The appearance an entry's "appearances" list keys: its luminosity, or with "contrast": "high" the
+    /// increased-contrast variant of it (a synthetic "contrast" appearance "high", "high-dark", "high-light")
+    static func resolve(_ list: [Appearance]?) -> Appearance? {
+        guard let list else { return nil }
+        let luminosity = list.first { $0.appearance == "luminosity" && $0.keyToken != nil }
+        guard list.contains(where: { $0.appearance == "contrast" && $0.value == "high" }) else { return luminosity }
+        switch luminosity?.value {
+        case "dark": return Appearance(appearance: "contrast", value: "high-dark")
+        case "light": return Appearance(appearance: "contrast", value: "high-light")
+        default: return Appearance(appearance: "contrast", value: "high")
+        }
     }
 
     static let dark = Appearance(appearance: "luminosity", value: "dark")
@@ -138,10 +159,13 @@ struct ImageSetContents: Codable, Sendable {
         var filename: String?
         var appearances: [Appearance]?
         var displayGamut: Gamut?
+        /// "left-to-right" / "right-to-left": the image is flippable for the other layout direction
+        var languageDirection: String?
 
         enum CodingKeys: String, CodingKey {
             case idiom, scale, filename, appearances
             case displayGamut = "display-gamut"
+            case languageDirection = "language-direction"
         }
     }
     var images: [Image]

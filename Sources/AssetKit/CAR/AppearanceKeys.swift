@@ -30,6 +30,10 @@ enum AppearanceKeys {
     /// keys light Icon Composer renditions at 8 where iOS uses 4 (actool
     /// 27.0 macosx oracle, a real-world `.icon`).
     static let aqua: UInt16 = 8
+    /// Increased-contrast variants (an entry's "contrast": "high", alone or with a luminosity), actool 27.2 probe
+    static let highContrastAny: UInt16 = 2
+    static let highContrastDark: UInt16 = 3
+    static let highContrastLight: UInt16 = 5
 
     /// macOS APPEARANCEKEYS rows: NSAppearanceNameSystem (0) is the default,
     /// dark is NSAppearanceNameDarkAqua (1), light NSAppearanceNameAqua (8).
@@ -69,6 +73,11 @@ enum AppearanceKeys {
                 key: Data("UIAppearanceLight".utf8),
                 value: Self.encodeID(light)
             ))
+        }
+        for (id, name) in [(highContrastAny, "UIAppearanceHighContrastAny"),
+                           (highContrastDark, "UIAppearanceHighContrastDark"),
+                           (highContrastLight, "UIAppearanceHighContrastLight")] where used.contains(id) {
+            rows.append(BOMTree.Entry(key: Data(name.utf8), value: Self.encodeID(id)))
         }
         if used.contains(tintable) {
             rows.append(BOMTree.Entry(

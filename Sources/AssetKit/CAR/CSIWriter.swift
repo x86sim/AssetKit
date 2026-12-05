@@ -47,7 +47,8 @@ enum CSIWriter {
             width: body.width,
             height: body.height,
             bytesPerPixel: body.pixelFormat.bytesPerPixel,
-            opaque: body.isOpaque,
+            // actool 27.2 never marks a raster of a PDF / SVG opaque (Signal's full-bleed gift-thumbnail.pdf)
+            opaque: body.isOpaque && !body.derivedFromVector,
             pixels: body.pixelsBGRA
         )
 
@@ -75,7 +76,14 @@ enum CSIWriter {
                 | intentBits
                 | (body.preservesVectorRepresentation ? 0x100 : 0)
         } else {
-            renditionFlags = (body.kind == .image) ? 0x10 : 0x00
+            // An image's template-rendering-intent: template 0x8, original 0, automatic / unspecified 0x10 (actool
+            // 27.2 probe: one PNG imageset per intent); app icons 0
+            switch (body.kind, body.renderingIntent) {
+            case (.image, .template): renditionFlags = 0x8
+            case (.image, .original): renditionFlags = 0x0
+            case (.image, _): renditionFlags = 0x10
+            default: renditionFlags = 0x00
+            }
         }
 
         let header = CSIHeader.encode(

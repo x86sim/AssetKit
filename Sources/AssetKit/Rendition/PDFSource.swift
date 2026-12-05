@@ -148,7 +148,7 @@ enum PDFSource {
 
     /// True when every pixel's RGB channels are equal (neutral content).
     /// Premultiplied BGRA buffer, 4 bytes per pixel.
-    private static func isGray(_ bgra: [UInt8]) -> Bool {
+    static func isGray(_ bgra: [UInt8]) -> Bool {
         var index = 0
         while index < bgra.count {
             if bgra[index] != bgra[index + 1] || bgra[index + 1] != bgra[index + 2] {
@@ -161,7 +161,7 @@ enum PDFSource {
 
     /// Packs premultiplied BGRA pixels to interleaved gray+alpha bytes
     /// (Rec. 709 luma), the same encoding as the tinted-icon gray path.
-    private static func gray8(_ bgra: [UInt8]) -> [UInt8] {
+    static func gray8(_ bgra: [UInt8]) -> [UInt8] {
         var out = [UInt8]()
         out.reserveCapacity(bgra.count / 2)
         var index = 0

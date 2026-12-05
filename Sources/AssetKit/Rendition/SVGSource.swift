@@ -11,6 +11,8 @@ enum SVGSource {
         var idiom: Idiom
         var appearance: Appearance?
         var filename: String
+        var preservesVectorRepresentation: Bool
+        var renderingIntent: BitmapBody.RenderingIntent
     }
 
     static func renditions(
@@ -32,11 +34,11 @@ enum SVGSource {
             // Reference packs the vector source into the scale=1 slot
             // regardless of file naming; see ADR 0002 and
             // docs/coreui-970-format.md §7.
-            scale: .x1,
+            scale: context.preservesVectorRepresentation ? .x1 : nil,
             appearance: context.appearance,
             gamut: nil,
             body: .preservedSource(PreservedSourceBody(
-                format: .svg,
+                format: .svg(preservesVector: context.preservesVectorRepresentation),
                 sourceData: bytes,
                 renditionName: context.filename
             ))
@@ -84,13 +86,17 @@ enum SVGSource {
                 // colour management. If P3-faithful SVG rendering matters,
                 // that's a rasteriser-level concern handled by injection.
                 gamut: .sRGB,
+                // Neutral content compiles to gray, as for PDFs (actool 27.2: Signal's payments-lock.svg)
                 body: .bitmap(BitmapBody(
                     width: rw,
                     height: rh,
-                    pixelsBGRA: rgba,
-                    colorSpaceID: Gamut.sRGB.colorSpaceID,
+                    pixelsBGRA: PDFSource.isGray(rgba) ? PDFSource.gray8(rgba) : rgba,
+                    colorSpaceID: PDFSource.isGray(rgba) ? 2 : Gamut.sRGB.colorSpaceID,
                     kind: .image,
+                    pixelFormat: PDFSource.isGray(rgba) ? .gray8 : .bgra8,
                     derivedFromVector: true,
+                    preservesVectorRepresentation: context.preservesVectorRepresentation,
+                    renderingIntent: context.renderingIntent,
                     // Reference uses the source SVG filename for every
                     // variant (vector + raster), not a synthetic per-scale
                     // name.

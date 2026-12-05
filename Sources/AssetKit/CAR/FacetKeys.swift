@@ -12,9 +12,7 @@ enum FacetKeys {
         var w = ByteWriter()
         w.writeLE(UInt16(0))            // cursorHotSpotX
         w.writeLE(UInt16(0))            // cursorHotSpotY
-        let crc = nameHash(name)
-        let identifier = UInt16(crc & 0xFFFF)
-        let pairs = kind.pairs(identifier: identifier)
+        let pairs = kind.pairs(identifier: identifier(name))
         w.writeLE(UInt16(pairs.count))
         for (attrName, attrValue) in pairs {
             w.writeLE(attrName)
@@ -85,6 +83,32 @@ enum FacetKeys {
                     (UInt16(AttributeID.identifier.rawValue), identifier),
                 ]
             }
+        }
+    }
+
+    nonisolated(unsafe) private static var identifiers: [String: UInt16] = [:]
+    nonisolated(unsafe) private static var taken = Set<UInt16>()
+    private static let identifiersLock = NSLock()
+
+    /// Forgets the identifiers of the previous compile (XCAssetCompiler.compile)
+    static func resetIdentifiers() {
+        identifiersLock.withLock {
+            identifiers = [:]
+            taken = []
+        }
+    }
+
+    /// The asset's NameIdentifier: the low 16 bits of its name's CRC32, the next free value when another name of
+    /// the car already has them. Identifiers must be unique in a car: Signal's 759 names had two CRC16 clashes,
+    /// and an icon color then answered for the image "phone".
+    static func identifier(_ name: String) -> UInt16 {
+        identifiersLock.withLock {
+            if let known = identifiers[name] { return known }
+            var id = UInt16(nameHash(name) & 0xFFFF)
+            while id == 0 || taken.contains(id) { id &+= 1 }
+            identifiers[name] = id
+            taken.insert(id)
+            return id
         }
     }
 

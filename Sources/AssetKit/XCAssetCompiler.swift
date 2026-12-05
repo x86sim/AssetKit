@@ -157,6 +157,7 @@ public struct XCAssetCompiler: Sendable {
         iconComposer: IconComposerCompiler.Input? = nil,
         alternateIconComposers: [IconComposerCompiler.Input] = []
     ) async throws -> CompileResult {
+        FacetKeys.resetIdentifiers()
         let loader = CatalogLoader()
         let loaded = try await loader.load(catalog: catalogURL)
 

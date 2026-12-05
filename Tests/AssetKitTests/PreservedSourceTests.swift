@@ -17,7 +17,7 @@ struct PreservedSourceTests {
     @Test("SVG preserved-source rendition matches the reference byte-for-byte")
     func svgMatchesReference() throws {
         let body = PreservedSourceBody(
-            format: .svg,
+            format: .svg(preservesVector: true),
             sourceData: try loadFixture("Svg.imageset/Svg.svg"),
             renditionName: "Svg.svg"
         )

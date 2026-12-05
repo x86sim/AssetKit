@@ -22,6 +22,8 @@ enum AttributeID: UInt32 {
     case displayGamut = 24
     case glyphWeight = 26
     case glyphSize = 27
+    /// An image's layout direction ("language-direction"): 5 left-to-right, 4 right-to-left
+    case direction = 4
 }
 
 /// Attribute order CoreUI emits in `KEYFORMAT` (and which the rendition key
@@ -74,6 +76,7 @@ let canonicalKeyOrder: [AttributeID] = [
     .dimension1,
     .deploymentTarget,
     .displayGamut,
+    .direction,
     .identifier,
     .element,
     .part,
@@ -191,6 +194,10 @@ enum KeyFormat {
         }
         if usesGlyphs || renditions.contains(where: { $0.deploymentTarget != nil }) {
             used.insert(.deploymentTarget)
+        }
+        // actool 27.2 (probe: one imageset per language-direction): the slot comes with the first flippable image
+        if renditions.contains(where: { $0.direction != nil }) {
+            used.insert(.direction)
         }
         return canonicalKeyOrder.filter { used.contains($0) }
     }
