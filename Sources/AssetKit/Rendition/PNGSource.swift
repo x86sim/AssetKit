@@ -115,6 +115,13 @@ public enum PNGSource {
     /// rasterised fanout, which feeds PNG bytes returned by the SVG rasteriser
     /// straight through this path.
     public static func decodeBGRA(_ bytes: Data) throws -> DecodedBitmap {
+        // A JPEG under a .png name (Productivity Pro's latin.png, werther.png): actool 27.2 reads the file by its
+        // content and draws it as it draws a PNG, an 8-bit ARGB bitmap named after the file, not the JPEG kept
+        // verbatim that a .jpg gets
+        if bytes.starts(with: [0xFF, 0xD8, 0xFF]) {
+            let jpeg = try JPEGDecoder.decode(bytes)
+            return DecodedBitmap(width: UInt32(jpeg.width), height: UInt32(jpeg.height), bgra8: jpeg.bgra, extendedRGBA16: nil)
+        }
         var blob = MemoryBytestream(bytes: [UInt8](bytes))
         let image = try PNG.Image.decompress(stream: &blob)
         let width = UInt32(image.size.x)
