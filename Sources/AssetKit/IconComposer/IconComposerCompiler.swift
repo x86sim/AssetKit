@@ -112,6 +112,15 @@ public enum IconComposerCompiler {
         return values.compactMap { ($0 as? NSNumber)?.doubleValue }
     }
 
+    /// A layer's image-name-specializations: the "square" idiom's image (iOS, iPadOS and macOS icons), else the
+    /// default one
+    static func imageName(_ specializations: Any?) -> String {
+        let entries = specializations as? [[String: Any]] ?? []
+        let square = entries.first { $0["idiom"] as? String == "square" && $0["appearance"] == nil }
+        let plain = entries.first { $0["idiom"] == nil && $0["appearance"] == nil }
+        return (square ?? plain)?["value"] as? String ?? ""
+    }
+
     static func parseModel(_ json: [String: Any]) throws -> IconModel {
         var groups: [Group] = []
         for group in json["groups"] as? [[String: Any]] ?? [] {
@@ -135,7 +144,7 @@ public enum IconComposerCompiler {
                     blends.insert(["value": mode], at: 0)
                 }
                 layers.append(Layer(
-                    imageName: layer["image-name"] as? String ?? "",
+                    imageName: layer["image-name"] as? String ?? imageName(layer["image-name-specializations"]),
                     scale: (position["scale"] as? NSNumber)?.doubleValue ?? 1,
                     translation: (translation.first ?? 0, translation.count > 1 ? translation[1] : 0),
                     fills: fills,
