@@ -27,17 +27,3 @@ jobs:
       - name: Test
         run: |
           docker run -v .:/work -w /work -t assetkit swift test
-  build-macos:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-      - uses: ./.github/actions/configure-xcode
-      - name: Tools AssetKit runs
-        # rsvg-convert (SVG), pdftocairo (PDF), heif-convert (HEIC), as in the Linux image
-        run: |
-          brew install librsvg poppler libheif
-      - name: Build and test
-        run: |
-          swift test
