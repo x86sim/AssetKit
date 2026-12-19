@@ -174,11 +174,8 @@ public enum IconComposerCompiler {
         }
         var fills = json["fill-specializations"] as? [[String: Any]] ?? []
         if fills.isEmpty, let fill = json["fill"] {
-            // A bare fill is the light background. Dark with no specialization is
-            // system-dark, except for a clear solid fill: actool keeps it clear in
-            // every appearance.
-            fills = isClear(fill) ? [["value": fill]]
-                : [["value": fill], ["appearance": "dark", "value": "system-dark"]]
+            // A bare fill is the light background (`backgroundFill` has the dark one)
+            fills = [["value": fill]]
         }
         return IconModel(fills: fills, groups: groups)
     }
@@ -228,36 +225,97 @@ public enum IconComposerCompiler {
     /// of an icon.json without any fill.
     static let white = IconColor(colorSpaceID: 6, components: [1, 1])
 
-    /// A solid fill with alpha 0 (Icon Composer's clear background).
-    static func isClear(_ value: Any) -> Bool {
-        guard let solid = (value as? [String: Any])?["solid"] as? String,
-              let color = parseColor(solid) else { return false }
-        return color.components.last == 0
+    /// The icon's own dark fill: the dark entry of its fill-specializations,
+    /// unless that is "automatic" (actool 27.3 probes). Without one the dark
+    /// background is the automatic one, and the dark layers take the light
+    /// fill (`automaticDarkFill`).
+    static func ownDarkFill(_ model: IconModel) -> Any? {
+        let value = model.fills.first { $0["appearance"] as? String == "dark" }?["value"]
+        return value as? String == "automatic" ? nil : value
     }
 
     /// The background fill of one appearance (actool 27.0, macosx and
     /// iphoneos oracles): the resolved fill; else system-dark in dark, white
-    /// for an icon.json without any fill, system-light for "automatic".
+    /// for an icon.json without any fill, system-light for "automatic". The
+    /// automatic dark background is system-dark whatever the light fill is,
+    /// except for a solid one with alpha 0 (Icon Composer's clear background):
+    /// actool keeps it clear in every appearance.
     static func backgroundFill(_ model: IconModel, appearance: Appearance?) -> Fill {
+        if appearance == .dark, ownDarkFill(model) == nil {
+            let light = backgroundFill(model, appearance: nil)
+            if case .solid(let color) = light, color.components.last == 0 { return light }
+            return presetFill("system-dark")!
+        }
         if let fill = resolveFill(model.fills, appearance: appearance, background: true) { return fill }
         if appearance == .dark { return presetFill("system-dark")! }
         return model.fills.isEmpty ? .solid(white) : presetFill("system-light")!
     }
 
-    /// A dark layer's fill when the dark background is automatic (not the
-    /// light one): a light-shaped layer without fill-specializations takes
-    /// the light background fill. A layer with a plain fill of its own takes
-    /// it too, opaque (half-transparent red background: Color-7, alpha 1).
+    /// A dark layer's fill when the dark background is automatic (the icon
+    /// has no dark fill of its own, and the light one isn't clear): the light
+    /// background fill, unless that fill is dark (`isDark`: a white shape on
+    /// black stays white). A layer without a fill takes it when its shape is
+    /// light. A layer with a plain fill of its own takes it when that fill is
+    /// light (`isLight`), whatever its shape, and opaque (half-transparent
+    /// red background: Color-7, alpha 1): white gives way, orange stays.
     /// nil: the layer keeps its own dark fill.
     static func automaticDarkFill(_ model: IconModel, layer: Layer, lightShape: Bool) -> Fill? {
-        guard layer.fills.isEmpty || layer.plainFill, lightShape else { return nil }
+        guard ownDarkFill(model) == nil else { return nil }
+        // A plain fill that isn't read (an automatic gradient) goes by the shape
+        if layer.plainFill, let own = resolveFill(layer.fills, appearance: nil) {
+            guard isLight(own) else { return nil }
+        } else {
+            guard layer.fills.isEmpty || layer.plainFill, lightShape else { return nil }
+        }
         let light = backgroundFill(model, appearance: nil)
-        guard backgroundFill(model, appearance: .dark) != light else { return nil }
+        guard backgroundFill(model, appearance: .dark) != light, !isDark(light) else { return nil }
         if layer.plainFill, case .solid(var color) = light {
             color.components[color.components.count - 1] = 1
             return .solid(color)
         }
         return light
+    }
+
+    /// A color's HSL lightness in Display P3, (max + min) / 2, in Double as
+    /// actool compares it. A color of another space is converted as sRGB, a
+    /// gray as the sRGB gray, and arrives a hair under its value: 0.2 at
+    /// 0.199995, 0.85 at 0.849983.
+    static func lightness(_ color: IconColor) -> Double {
+        let c = color.components
+        if color.colorSpaceID == 3 { return (max(c[0], c[1], c[2]) + min(c[0], c[1], c[2])) / 2 }
+        let srgb = IconColor(colorSpaceID: 1, components: c.count == 2 ? [c[0], c[0], c[0], 1] : c)
+        let p = GlassRender.p3(srgb)
+        return (Double(max(p.0, p.1, p.2)) + Double(min(p.0, p.1, p.2))) / 2
+    }
+
+    /// Whether a light background is too dark for a dark layer to take
+    /// (actool 27.3 probes): its lightness is below 0.2. Gray 0.198 and red
+    /// 0.39 are dark, gray 0.2 and red 0.4 are not. A gradient has the mean
+    /// lightness of its two stops; alpha doesn't count. Double decides the
+    /// colors on the boundary: 0.29 + 0.11 comes out under 0.4 (dark),
+    /// 0.3 + 0.1 doesn't. sRGB gray 0.2 is dark, as for actool; 0.201 is not.
+    /// actool tests the color as written; here the color is rounded to three
+    /// decimals first (`parseColor`), so 0.1996 is dark for actool only.
+    static func isDark(_ fill: Fill) -> Bool {
+        switch fill {
+        case .solid(let color), .automaticGradient(let color): return lightness(color) < 0.2
+        case .gradient(let top, let bottom, _): return (lightness(top) + lightness(bottom)) / 2 < 0.2
+        }
+    }
+
+    /// Whether a layer's own fill is light enough to give way to the light
+    /// background in dark (actool 27.3 probes): its lightness is 0.85 or more.
+    /// Gray 0.849 and (1, 0.68, 0.68) stay, gray 0.85 and (1, 0.7, 0.7) give
+    /// way; yellow (1, 1, 0) stays, however bright. Of a gradient both stops
+    /// must be light: white to gray 0.849 stays. Alpha doesn't count.
+    static func isLight(_ fill: Fill) -> Bool {
+        // actool takes sRGB gray 0.85 and not 0.849; converted it is a hair
+        // under 0.85 here.
+        func light(_ color: IconColor) -> Bool { lightness(color) >= (color.colorSpaceID == 3 ? 0.85 : 0.8499) }
+        switch fill {
+        case .solid(let color), .automaticGradient(let color): return light(color)
+        case .gradient(let top, let bottom, _): return light(top) && light(bottom)
+        }
     }
 
     /// Resolves a fill for one appearance. "automatic" uses the unqualified
