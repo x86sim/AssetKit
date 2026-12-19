@@ -387,7 +387,10 @@ extension CSIWriter {
         }
         let ffd = Array(slots.data)
 
-        let stackFlags = concat(w32(UInt32(body.children.count)), .init(repeating: 0, count: 40))
+        // 0x3fe: count, 12 zero bytes per child, u32 0 (actool 27.3, one to
+        // four groups: 32, 44, 56 and 68 bytes).
+        let stackFlags = concat(
+            w32(UInt32(body.children.count)), .init(repeating: 0, count: 12 * body.children.count + 4))
         let stackEntries: [TVLEntry] = [
             .rawBytes(tag: 0x3f4, payload: Array(f4)),
             .rawBytes(tag: 0x3fc, payload: Array(ffc)),
