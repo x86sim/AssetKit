@@ -246,18 +246,43 @@ public enum IconComposerCompiler {
 
     /// A dark layer's fill when the dark background is automatic (not the
     /// light one): a light-shaped layer without fill-specializations takes
-    /// the light background fill. A layer with a plain fill of its own takes
-    /// it too, opaque (half-transparent red background: Color-7, alpha 1).
-    /// nil: the layer keeps its own dark fill.
+    /// the light background fill, unless that fill is dark (`isDark`: a
+    /// white shape on black stays white). A layer with a plain fill of its
+    /// own takes it too, opaque (half-transparent red background: Color-7,
+    /// alpha 1). nil: the layer keeps its own dark fill.
     static func automaticDarkFill(_ model: IconModel, layer: Layer, lightShape: Bool) -> Fill? {
         guard layer.fills.isEmpty || layer.plainFill, lightShape else { return nil }
         let light = backgroundFill(model, appearance: nil)
-        guard backgroundFill(model, appearance: .dark) != light else { return nil }
+        guard backgroundFill(model, appearance: .dark) != light, !isDark(light) else { return nil }
         if layer.plainFill, case .solid(var color) = light {
             color.components[color.components.count - 1] = 1
             return .solid(color)
         }
         return light
+    }
+
+    /// Whether a light background is too dark for a dark layer to take
+    /// (actool 27.3 probes): its HSL lightness in Display P3, (max + min) / 2,
+    /// is below 0.2. Gray 0.198 and red 0.39 are dark, gray 0.2 and red 0.4
+    /// are not. A gradient has the mean lightness of its two stops; alpha
+    /// doesn't count. actool compares in Double, which decides the colors on
+    /// the boundary: 0.29 + 0.11 comes out under 0.4 (dark), 0.3 + 0.1 doesn't.
+    /// It tests the color as written; here the color is rounded to three
+    /// decimals first (`parseColor`), so 0.1996 is dark for actool only.
+    static func isDark(_ fill: Fill) -> Bool {
+        func lightness(_ color: IconColor) -> Double {
+            let c = color.components
+            if color.colorSpaceID == 3 { return (max(c[0], c[1], c[2]) + min(c[0], c[1], c[2])) / 2 }
+            // Another space is converted as sRGB, a gray as the sRGB gray. 0.2
+            // arrives a hair under 0.2 and is dark, as for actool; 0.202 is not.
+            let srgb = IconColor(colorSpaceID: 1, components: c.count == 2 ? [c[0], c[0], c[0], 1] : c)
+            let p = GlassRender.p3(srgb)
+            return (Double(max(p.0, p.1, p.2)) + Double(min(p.0, p.1, p.2))) / 2
+        }
+        switch fill {
+        case .solid(let color), .automaticGradient(let color): return lightness(color) < 0.2
+        case .gradient(let top, let bottom, _): return (lightness(top) + lightness(bottom)) / 2 < 0.2
+        }
     }
 
     /// Resolves a fill for one appearance. "automatic" uses the unqualified
