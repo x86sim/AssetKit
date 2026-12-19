@@ -58,6 +58,57 @@ struct IconComposerFillTests {
         #expect(C.automaticDarkFill(without, layer: without.groups[0].layers[0], lightShape: true) == .solid(Self.halfRed))
     }
 
+    // MARK: - Color spaces (actool 27.3, Xcode 27C47)
+
+    @Test("Colors of the five spaces actool reads keep their space", arguments: [
+        ("srgb:0.50000,0.50000,0.50000,1.00000", UInt8(1), [0.5, 0.5, 0.5, 1]),
+        ("gray:0.50000,1.00000", 2, [0.5, 1]),
+        ("display-p3:0.50000,0.50000,0.50000,1.00000", 3, [0.5, 0.5, 0.5, 1]),
+        ("extended-srgb:0.25000,0.50000,0.75000,1.00000", 4, [0.25, 0.5, 0.75, 1]),
+        ("extended-srgb:1.20000,-0.10000,0.50000,1.00000", 4, [1.2, -0.1, 0.5, 1]),
+        ("extended-srgb:1.23456,-0.12345,0.50049,1.00000", 4, [1.235, -0.123, 0.5, 1]),
+        ("extended-gray:0.50000,1.00000", 6, [0.5, 1]),
+        ("extended-gray:1.20000,0.50000", 6, [1.2, 0.5]),
+    ])
+    func colorSpaces(string: String, space: UInt8, components: [Double]) throws {
+        let color = C.IconColor(colorSpaceID: space, components: components)
+        #expect(C.parseColor(string) == color)
+        // As the background, as a gradient's stop and as a layer's fill
+        #expect(C.backgroundFill(try Self.model(fill: ["solid": string]), appearance: nil) == .solid(color))
+        #expect(C.backgroundFill(try Self.model(fill: ["automatic-gradient": string]), appearance: nil)
+            == .automaticGradient(color))
+        #expect(C.backgroundFill(try Self.model(fill: ["linear-gradient": [string, string]]), appearance: nil)
+            == .gradient(color, color))
+        let layer = try Self.model(fill: nil, layerFill: ["solid": string])
+        #expect(C.resolveFill(layer.groups[0].layers[0].fills, appearance: nil) == .solid(color))
+    }
+
+    /// actool compiles no icon with one of these.
+    @Test("Other color space names are not colors", arguments: [
+        "extended-display-p3:0.50000,0.50000,0.50000,1.00000", "linear-srgb:0.50000,0.50000,0.50000,1.00000",
+        "extended-linear-srgb:0.50000,0.50000,0.50000,1.00000", "extended-linear-gray:0.50000,1.00000",
+        "gray-gamma-22:0.50000,1.00000", "sRGB:0.50000,0.50000,0.50000,1.00000",
+        "extended-sRGB:0.50000,0.50000,0.50000,1.00000",
+    ])
+    func otherColorSpaces(string: String) {
+        #expect(C.parseColor(string) == nil)
+    }
+
+    @Test("An extended color outside 0...1 is byte-identical to actool 27.3")
+    func extendedColorBytes() throws {
+        // Color-2 from actool 27.3 for the background below.
+        let apple = "495354430100000000000000000000000000000000000000000000000000000000000000f1030000"
+            + "666978747572652d657874656e6465642d737267622d776964655f4173736574732f436f6c6f722d32"
+            + String(repeating: "00", count: 87)
+            + "1c000000010000000000000030000000"
+            + "ec030000080000000000000000000000ee0300000400000001000000"
+            + "524c4f43010000000400000004000000000000403333f33f000000a09999b9bf000000000000e03f000000000000f03f"
+        let color = try #require(C.parseColor("extended-srgb:1.20000,-0.10000,0.50000,1.00000"))
+        let ours = CSIWriter.color(name: "fixture-extended-srgb-wide_Assets/Color-2", body: ColorBody(
+            components: color.components.map { Double(Float($0)) }, colorSpaceID: color.colorSpaceID))
+        #expect(ours.map { String(format: "%02x", $0) }.joined() == apple)
+    }
+
     // MARK: - automatic-gradient (actool 27.2, Xcode 27B52)
 
     static let navy = C.IconColor(colorSpaceID: 1, components: [0.125, 0.251, 0.376, 1])

@@ -41,7 +41,7 @@ public enum IconComposerCompiler {
 
     /// An Icon Composer color: COLR color-space code + components.
     struct IconColor: Hashable {
-        /// 1 sRGB, 2 gray gamma 22, 3 Display P3, 6 extended gray.
+        /// 1 sRGB, 2 gray gamma 22, 3 Display P3, 4 extended sRGB, 6 extended gray.
         var colorSpaceID: UInt8
         var components: [Double]
     }
@@ -188,7 +188,9 @@ public enum IconComposerCompiler {
     /// Parses "srgb:r,g,b,a" / "display-p3:r,g,b,a" into raw Icon Composer
     /// color components (no conversion — colors are stored in their own
     /// space, exactly as the oracle shows: a display-p3 stop stays a p3
-    /// COLR rendition).
+    /// COLR rendition). The five names below are the ones actool 27.3 reads;
+    /// an icon with another one (linear-srgb, extended-display-p3, "sRGB")
+    /// doesn't compile there. Extended colors keep components outside 0...1.
     static func parseColor(_ string: String) -> IconColor? {
         let parts = string.split(separator: ":", maxSplits: 1)
         guard parts.count == 2 else { return nil }
@@ -203,6 +205,10 @@ public enum IconComposerCompiler {
             return IconColor(colorSpaceID: 3, components: values)
         case ("gray", 2):
             return IconColor(colorSpaceID: 2, components: values)
+        case ("extended-srgb", 4):
+            return IconColor(colorSpaceID: 4, components: values)
+        case ("extended-gray", 2):
+            return IconColor(colorSpaceID: 6, components: values)
         default:
             return nil
         }
