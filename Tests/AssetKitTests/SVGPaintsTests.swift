@@ -35,24 +35,35 @@ struct SVGPaintsTests {
         #expect(SVGPaints.isLight(Self.svg(row.body, root: row.root)) == row.light)
     }
 
-    @Test("Colors are read as written, without 8-bit rounding")
-    func colors() {
-        let srgb = { (v: Double) in IconComposerCompiler.IconColor(colorSpaceID: 1, components: [v, v, v, 1]) }
-        #expect(SVGPaints.color("#d9d9d9") == srgb(217.0 / 255))
-        #expect(SVGPaints.color("#DDD") == srgb(13.0 / 15))
-        #expect(SVGPaints.color("rgb(85%, 85%, 85%)") == srgb(0.85))
-        #expect(SVGPaints.color("rgb(216.7 216.7 216.7)") == srgb(216.7 / 255))
-        #expect(SVGPaints.color("hsl(0, 0%, 85%)") == srgb(0.85))
-        #expect(SVGPaints.color("Gainsboro") == srgb(220.0 / 255))
-        #expect(SVGPaints.color("color(display-p3 1 0.7 0.7)")
-            == IconComposerCompiler.IconColor(colorSpaceID: 3, components: [1, 0.7, 0.7, 1]))
-        // Alpha is left out; transparent isn't a color
-        #expect(SVGPaints.color("rgba(0, 0, 0, 0)") == srgb(0))
-        #expect(SVGPaints.color("#ffffff00") == srgb(1))
-        #expect(SVGPaints.color("transparent") == nil)
-        #expect(SVGPaints.color("bogus") == nil)
-        // Not a color for actool 27.3
-        #expect(SVGPaints.color("rebeccapurple") == nil)
+    @Test("Colors are read as CoreSVG does, without 8-bit rounding", arguments: [
+        ("#d9d9d9", [217.0 / 255, 217.0 / 255, 217.0 / 255, 1]), ("#DDD", [13.0 / 15, 13.0 / 15, 13.0 / 15, 1]),
+        ("rgb(85%, 85%, 85%)", [0.85, 0.85, 0.85, 1]), ("rgb(216.7 216.7 216.7)", [216.7 / 255, 216.7 / 255, 216.7 / 255, 1]),
+        ("hsl(0, 0%, 85%)", [0.85, 0.85, 0.85, 1]), (" Gainsboro ", [220.0 / 255, 220.0 / 255, 220.0 / 255, 1]),
+        ("color(display-p3 1 0.7 0.7)", [1, 0.7, 0.7, 1]), ("rgba(0, 0, 0, 0)", [0, 0, 0, 0]),
+        // It stops at the first character that isn't a digit.
+        ("#20g040", [0, 0, 32.0 / 255, 1]),
+        ("#ffffff00", nil), ("transparent", nil), ("bogus", nil), ("rebeccapurple", nil), ("red !important", nil),
+        ("color(display-p3 0.12345678901234 0.12345678901234 0.12345678901234)", nil),
+    ] as [(String, [Double]?)])
+    func colors(_ text: String, expected: [Double]?) {
+        let color = SVGPaints.renderedColor(text)
+        #expect(color.map { $0.color.components.dropLast() + [Double($0.alpha)] } == expected)
+        #expect(color?.color.colorSpaceID == expected.map { _ in text.contains("p3") ? 3 : 1 })
+    }
+
+    /// CoreSVG's tree of these SVGs, read in the iOS 27.2 simulator.
+    @Test("A color counts where CoreSVG can read it, and not through a use", arguments: [
+        Row("current-color-black", ##"<rect width="9" height="9" fill="currentColor" color="#000000"/>"##, light: true),
+        Row("important-black", ##"<rect width="9" height="9" style="fill:#000000 !important"/>"##, light: true),
+        Row("use-default-black", ##"<defs><rect id="r" width="9" height="9"/></defs><use href="#r"/>"##, light: true),
+        Row("use-in-black", ##"<defs><rect id="r" width="9" height="9"/></defs><g fill="#000000"><use href="#r"/></g>"##, light: true),
+        Row("use-black", ##"<defs><rect id="r" width="9" height="9" fill="#ffffff"/></defs><use href="#r" fill="#000000"/>"##, light: false),
+        Row("use-g-explicit-black", ##"<defs><g id="g"><rect width="9" height="9" fill="#000000"/></g></defs><use href="#g"/>"##, light: false),
+        Row("use-in-definition", ##"<defs><g><rect id="r" width="9" height="9" fill="#000000"/></g></defs><use href="#r"/>"##, light: true),
+        Row("css-after-black", ##"<rect class="a" width="9" height="9" fill="none"/><style>.a{stroke:#000000}</style>"##, light: true),
+    ])
+    func resolved(_ row: Row) {
+        #expect(SVGPaints.isLight(Self.svg(row.body)) == row.light)
     }
 
     /// Fixtures/IconFill/LightShapes.icon (unfilled SVG squares on blue:
@@ -126,6 +137,39 @@ struct SVGPaintsTests {
         #expect((110...130).contains(p.a))
     }
 
+    @Test("A partially transparent gradient interpolates premultiplied stops in both directions", arguments: [
+        ("1", "0.5", [140, 153, 166]), ("0.5", "1", [76, 89, 102]), ("0.1", "1", [35, 58, 82]),
+    ])
+    func partialStops(start: String, end: String, expected: [Int]) throws {
+        typealias C = IconComposerCompiler
+        let svg = Self.svg(##"""
+        <defs><linearGradient id="g">
+            <stop offset="0" stop-color="white" stop-opacity="\##(start)"/>
+            <stop offset="100%" stop-color="black" style="stop-opacity:\##(end)"/>
+        </linearGradient></defs>
+        <rect width="1024" height="1024" fill="url(#g)"/>
+        """##)
+        let pixel = try FlatIconTests.render(fill: ["solid": "srgb:0.2,0.4,0.6,1"], layer: [:], image: C.loadSVG(svg))
+        #expect(FlatIconTests.near(pixel(512, 512), expected), "\(pixel(512, 512))")
+    }
+
+    @Test("The two sides of a translucent middle stop interpolate independently")
+    func threeStops() throws {
+        let svg = Self.svg(##"""
+        <defs><linearGradient id="g">
+            <stop offset="0" stop-color="#ff0000" stop-opacity="0.5"/>
+            <stop offset="50%" stop-color="#00ff00" stop-opacity="0.1"/>
+            <stop offset="1" stop-color="#0000ff"/>
+        </linearGradient></defs>
+        <rect width="1024" height="1024" fill="url(#g)"/>
+        """##)
+        let pixel = try FlatIconTests.render(fill: ["solid": "srgb:0.2,0.4,0.6,1"], layer: [:],
+                                             image: IconComposerCompiler.loadSVG(svg))
+        for (x, expected) in [(256, [99, 93, 108]), (512, [45, 116, 139]), (768, [25, 84, 197])] {
+            #expect(FlatIconTests.near(pixel(x, 32), expected), "\(pixel(x, 32))")
+        }
+    }
+
     @Test("Tinted uses the luminance of the SVG gradient stops before the fade")
     func tintedGradient() throws {
         typealias C = IconComposerCompiler
@@ -142,7 +186,7 @@ struct SVGPaintsTests {
         let bgra = C.render(model: model, images: ["shape.svg": image], appearance: .tinted)
         for (x, expected) in [(256, 98), (512, 65), (768, 33)] {
             let i = (512 * 1024 + x) * 4
-            #expect(abs(Int(bgra[i]) - expected) <= 4, "column \(x): \(bgra[i])")
+            #expect(abs(Int(bgra[i]) - expected) <= 1, "column \(x): \(bgra[i])")
         }
     }
 
@@ -152,7 +196,7 @@ struct SVGPaintsTests {
         let image = try IconComposerCompiler.loadSVG(data)
         #expect(image.lightShape)
         #expect(image.pixels[8 * 16 + 8].a == 0)
-        #expect(image.darkMask?[8 * 16 + 8] == 255)
+        #expect(try #require(image.shape).bitmap(origin: .zero, side: 16).a[8 * 16 + 8] == 1)
     }
 
     @Test("An SVG that doesn't parse is not light")

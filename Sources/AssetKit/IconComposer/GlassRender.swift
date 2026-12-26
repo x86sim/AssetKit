@@ -14,11 +14,11 @@ enum GlassRender {
 
     struct Image {
         var r: [Float], g: [Float], b: [Float], a: [Float]
-        init(fill r: Float = 0, _ g: Float = 0, _ b: Float = 0, _ a: Float = 0) {
-            self.r = [Float](repeating: r, count: GlassRender.count)
-            self.g = [Float](repeating: g, count: GlassRender.count)
-            self.b = [Float](repeating: b, count: GlassRender.count)
-            self.a = [Float](repeating: a, count: GlassRender.count)
+        init(fill r: Float = 0, _ g: Float = 0, _ b: Float = 0, _ a: Float = 0, count: Int = GlassRender.count) {
+            self.r = [Float](repeating: r, count: count)
+            self.g = [Float](repeating: g, count: count)
+            self.b = [Float](repeating: b, count: count)
+            self.a = [Float](repeating: a, count: count)
         }
     }
 
@@ -69,81 +69,93 @@ enum GlassRender {
         }
     }
 
-    /// A color in the working space.
-    static func working(_ color: IconComposerCompiler.IconColor) -> (Float, Float, Float, Float) {
-        let c = color.components.map(Float.init)
-        switch color.colorSpaceID {
-        case 2, 6: return (c[0], c[0], c[0], c.count > 1 ? c[1] : 1)
-        case 3:
-            let s = convert((c[0], c[1], c[2]), p3ToSRGB)
-            return (s.0, s.1, s.2, c[3])
-        default: return (c[0], c[1], c[2], c[3])
-        }
-    }
-
     typealias Stop = (color: (Float, Float, Float, Float), location: Float)
 
     /// A fill's stops in the working space. An automatic gradient is RenderBox's
     /// `RBColorMakeGradient` (actool 27.3): the color's luma picks how far a second stop moves
     /// toward white, lighter at the top with the color at 0.7, or for a light color darker at
     /// the bottom with the color at 0.3; both first gain 20% saturation.
-    static func stops(_ fill: IconComposerCompiler.Fill) -> [Stop] {
-        switch fill {
-        case .solid(let c): return [(working(c), Float(0))]
-        case .gradient(let a, let b, _): return [(working(a), Float(0)), (working(b), Float(1))]
-        case .automaticGradient(let color):
-            // Shaded in the color's own space (a Display P3 color's P3 components).
-            let c = color.components, gray = c.count == 2
-            let rgb = gray ? [c[0], c[0], c[0]] : Array(c.prefix(3))
-            let y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-            let k = y <= 0.25 ? 0.2 : y <= 0.5 ? 0.25 : y <= 0.75 ? 0.3 : -0.1
-            let shaded = rgb.map { v -> Double in
-                let m = v + (v - y) * 0.2
-                return k < 0 ? m * (1 + k) : m + (1 - m) * k
+    static func stops(_ fill: IconComposerCompiler.Fill, monochrome: Bool = false) -> [Stop] {
+        func stop(_ r: Float, _ g: Float, _ b: Float, _ a: Float) -> (Float, Float, Float, Float) {
+            var channels = IconColorPipeline.RGB(r, g, b)
+            if monochrome {
+                channels = .init(repeating: 0.2126 * r + 0.7152 * g + 0.0722 * b)
             }
-            var other = color
-            other.components = gray ? [shaded[0], c[1]] : shaded + [c[3]]
-            let (base, lit) = (working(color), working(other))
+            let c = IconColorPipeline.working(channels)
+            return (c.x, c.y, c.z, a)
+        }
+        func colorStop(_ color: IconComposerCompiler.IconColor) -> (Float, Float, Float, Float) {
+            let (r, g, b, a) = p3(color)
+            return stop(r, g, b, a)
+        }
+        switch fill {
+        case .solid(let c): return [(colorStop(c), Float(0))]
+        case .gradient(let a, let b, _): return [(colorStop(a), Float(0)), (colorStop(b), Float(1))]
+        case .automaticGradient(let color):
+            // The automatic shade is computed after conversion to Display P3
+            // but before rounding the two colors to the display list's halves.
+            let (r, g, b, alpha) = p3(color)
+            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let k: Float = y <= 0.25 ? 0.2 : y <= 0.5 ? 0.25 : y <= 0.75 ? 0.3 : -0.1
+            func shade(_ v: Float) -> Float {
+                let m = v + (v - y) * 0.2
+                return sat(k < 0 ? m * (1 + k) : m + (1 - m) * k)
+            }
+            // Clip each shade before computing its monochrome value.
+            let lit = stop(shade(r), shade(g), shade(b), alpha)
+            let base = stop(r, g, b, alpha)
             return y <= 0.75 ? [(lit, Float(0)), (base, Float(0.7))] : [(base, Float(0.3)), (lit, Float(1))]
         }
     }
 
     /// The premultiplied mix of the stops at `t`; layers ease each segment (smoothstep).
-    static func sample(_ stops: [Stop], at t: Float, smooth: Bool) -> (Float, Float, Float, Float) {
+    static func sample(_ stops: [Stop], at t: Float, smooth: Bool,
+                       projected: Bool = false) -> (Float, Float, Float, Float) {
         guard stops.count == 2 else { return stops[0].color }
         let p = stops[0].color, q = stops[1].color
-        var u = sat((t - stops[0].location) / (stops[1].location - stops[0].location))
-        if smooth { u = u * u * (3 - 2 * u) }
-        let a = p.3 + (q.3 - p.3) * u, k = 1 / max(a, 1e-6)
-        return ((p.0 * p.3 + (q.0 * q.3 - p.0 * p.3) * u) * k, (p.1 * p.3 + (q.1 * q.3 - p.1 * p.3) * u) * k,
-                (p.2 * p.3 + (q.2 * q.3 - p.2 * p.3) * u) * k, a)
-    }
-
-    /// An SVG's gradient and translucency span the drawn shape. A bitmap keeps its full rect.
-    static func rowBounds(_ a: [Float]) -> (top: Int, height: Int)? {
-        var top = n, bottom = -1
-        for y in 0..<n {
-            let row = y * n
-            for x in 0..<n where a[row + x] > 0 {
-                top = min(top, y); bottom = y
-                break
+        typealias Color = IconColorPipeline
+        let length = stops[1].location - stops[0].location
+        let scale = Color.half(1 / length)
+        let bias = Color.half(-stops[0].location / length)
+        if !smooth {
+            // The cover gradient spans 10% ... 90% of the canvas. On the 1024 px
+            // target its interior samples land just below the exact half boundary.
+            guard t > 0 else { return p }
+            guard t < 1 else { return q }
+            let x = Color.gradientPosition(t)
+            let u = sat(Color.halfFMA(x, scale, bias))
+            func mix(_ a: Float, _ b: Float) -> Float {
+                IconColorPipeline.mix(a, b, u)
             }
+            return (mix(p.0, q.0), mix(p.1, q.1), mix(p.2, q.2), 1)
         }
-        return bottom < top ? nil : (top, bottom - top + 1)
+        // Smooth layer fills store a cubic per premultiplied component. The
+        // two high coefficients are rounded before evaluating the polynomial.
+        let u = sat(Color.halfFMA(Color.gradientPosition(t, exactScale: projected), scale, bias))
+        func cubic(_ a: Float, _ b: Float) -> Float {
+            let c = Color.halfFMA(u, Color.half(2 * (a - b)), Color.half(3 * (b - a)))
+            return Color.halfFMA(u, Color.half(u * c), a)
+        }
+        let alpha = cubic(p.3, q.3)
+        guard alpha > 0 else { return (0, 0, 0, 0) }
+        func channel(_ a: Float, _ b: Float) -> Float {
+            cubic(Color.half(a * p.3), Color.half(b * q.3)) / alpha
+        }
+        return (channel(p.0, q.0), channel(p.1, q.1), channel(p.2, q.2), alpha)
     }
 
-    /// Tinted takes a fill's luma in Display P3, but an image's in sRGB (actool 27.3).
-    static func tinted(_ fill: IconComposerCompiler.Fill) -> IconComposerCompiler.Fill {
-        func gray(_ color: IconComposerCompiler.IconColor) -> IconComposerCompiler.IconColor {
-            let (r, g, b, a) = p3(color)
-            let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            return IconComposerCompiler.IconColor(colorSpaceID: 2, components: [Double(y), Double(a)])
+    /// Where an SVG that librsvg has drawn starts and ends.
+    static func bounds(_ a: [Float]) -> SIMD4<Float>? {
+        var left = n, top = n, right = 0, bottom = 0
+        for y in 0..<n {
+            let row = a[(y * n)..<((y + 1) * n)]
+            guard let first = row.firstIndex(where: { $0 > 0 }), let last = row.lastIndex(where: { $0 > 0 }) else { continue }
+            left = min(left, first - y * n)
+            right = max(right, last - y * n + 1)
+            top = min(top, y)
+            bottom = y + 1
         }
-        switch fill {
-        case .solid(let c): return .solid(gray(c))
-        case .automaticGradient(let c): return .automaticGradient(gray(c))
-        case .gradient(let a, let b, let axis): return .gradient(gray(a), gray(b), axis)
-        }
+        return bottom > top ? SIMD4(Float(left), Float(top), Float(right), Float(bottom)) : nil
     }
 
     // MARK: resampling and placement
@@ -155,450 +167,138 @@ enum GlassRender {
         return 0
     }
 
-    /// Cubic (Keys a=-0.5) resampling weights: for each output index, 4 (index, weight) taps.
-    static func taps(input: Int, output: Int) -> [(Int, [Float])] {
-        (0..<output).map { o in
+    /// Cubic (Keys a=-0.5) resampling weights: for each output index that is
+    /// on the canvas, 4 (index, weight) taps.
+    static func taps(input: Int, output: Int, origin: Int) -> (visible: Range<Int>, taps: [(Int, [Float])]) {
+        let low = min(max(0, -origin), output), high = max(low, min(output, n - origin))
+        return (low..<high, (low..<high).map { o in
             let x = (Float(o) + 0.5) * Float(input) / Float(output) - 0.5
             let lo = Int(x.rounded(.down)) - 1
             var w = (0..<4).map { keys(Float(lo + $0) - x) }
             let s = w.reduce(0, +)
             w = w.map { $0 / s }
             return (lo, w)
-        }
+        })
     }
 
-    /// Source image (straight sRGB 8-bit) -> premultiplied planes resampled to `size`, placed
-    /// on the canvas at `origin`.
-    static func place(_ image: IconComposerCompiler.LoadedImage, size: (Int, Int), origin: (Int, Int),
-                      mask: [UInt8]? = nil, tinted: Bool = false) -> Image {
-        let pixels = tinted ? image.tintedPixels ?? image.pixels : image.pixels
-        let sw = image.width, sh = image.height
-        let dw = max(1, size.0), dh = max(1, size.1)
-        var src = [[Float]](repeating: [Float](repeating: 0, count: sw * sh), count: 4)
-        for i in 0..<(sw * sh) {
-            let p = pixels[i]
-            let a = Float(mask?[i] ?? p.a) / 255
-            guard a > 0 else { continue }
-            let c = (Float(p.r) / 255, Float(p.g) / 255, Float(p.b) / 255)
-            src[0][i] = c.0 * a; src[1][i] = c.1 * a; src[2][i] = c.2 * a; src[3][i] = a
+    /// Resamples a plane of an image to `size` and puts it on the canvas at `origin`.
+    private struct Placement {
+        private let width, height, left, top: Int
+        private let columns, rows: (visible: Range<Int>, taps: [(Int, [Float])])
+        private let isCopy: Bool
+
+        init(_ image: IconComposerCompiler.LoadedImage, size: (Int, Int), origin: (Int, Int)) {
+            (width, height) = image.raster ?? (image.width, image.height)
+            (left, top) = origin
+            columns = taps(input: width, output: size.0, origin: left)
+            rows = taps(input: height, output: size.1, origin: top)
+            isCopy = (width, height) == size
         }
-        let tx = taps(input: sw, output: dw)
-        let ty = taps(input: sh, output: dh)
-        var out = Image()
-        var row = [Float](repeating: 0, count: dh * sw)
-        for ch in 0..<4 {
-            for oy in 0..<dh {
-                let (lo, wt) = ty[oy]
+
+        func callAsFunction(_ plane: [Float]) -> [Float] {
+            var out = [Float](repeating: 0, count: count)
+            for y in rows.visible {
+                let start = (top + y) * n + left
+                if isCopy {
+                    for x in columns.visible { out[start + x] = plane[y * width + x] }
+                    continue
+                }
+                var line = [Float](repeating: 0, count: width)
+                let (first, weights) = rows.taps[y - rows.visible.lowerBound]
                 for k in 0..<4 {
-                    let sy = min(max(lo + k, 0), sh - 1), f = wt[k]
-                    let base = sy * sw
-                    if k == 0 {
-                        for x in 0..<sw { row[oy * sw + x] = src[ch][base + x] * f }
-                    } else {
-                        for x in 0..<sw { row[oy * sw + x] += src[ch][base + x] * f }
-                    }
+                    let base = min(max(first + k, 0), height - 1) * width, weight = weights[k]
+                    for x in 0..<width { line[x] += plane[base + x] * weight }
+                }
+                for (x, (first, weights)) in zip(columns.visible, columns.taps) {
+                    var sum: Float = 0
+                    for k in 0..<4 { sum += line[min(max(first + k, 0), width - 1)] * weights[k] }
+                    out[start + x] = sum
                 }
             }
-            for oy in 0..<dh {
-                let cy = origin.1 + oy
-                guard cy >= 0, cy < n else { continue }
-                for ox in 0..<dw {
-                    let cx = origin.0 + ox
-                    guard cx >= 0, cx < n else { continue }
-                    let (lo, wt) = tx[ox]
-                    var v: Float = 0
-                    for k in 0..<4 { v += row[oy * sw + min(max(lo + k, 0), sw - 1)] * wt[k] }
-                    switch ch {
-                    case 0: out.r[cy * n + cx] = v
-                    case 1: out.g[cy * n + cx] = v
-                    case 2: out.b[cy * n + cx] = v
-                    default: out.a[cy * n + cx] = v
-                    }
-                }
-            }
+            return out
         }
-        return out
-    }
-
-    // MARK: compositing
-
-    /// Blend the group as a whole against the opaque backdrop. The channels stay
-    /// premultiplied until the final source-over, including along antialiased edges.
-    static func blendGroup(_ src: inout Image, over dst: Image, mode: UInt32, opacity: Float) {
-        guard opacity != 1 || mode != 0 else { return }
-        func channel(_ s: Float, _ d: Float, _ a: Float) -> Float {
-            switch mode {
-            case 1: return s * d                 // multiply
-            case 2: return s + d * (a - s)       // screen
-            case 4: return min(s, d * a)         // darken
-            case 5: return max(s, d * a)         // lighten
-            default: return s
-            }
-        }
-        for i in 0..<count where src.a[i] != 0 {
-            let a = src.a[i]
-            src.r[i] = channel(src.r[i], dst.r[i], a) * opacity
-            src.g[i] = channel(src.g[i], dst.g[i], a) * opacity
-            src.b[i] = channel(src.b[i], dst.b[i], a) * opacity
-            src.a[i] *= opacity
-        }
-    }
-
-    static func over(_ dst: inout Image, _ src: Image, mask: [Float]? = nil) {
-        for i in 0..<count {
-            let m = mask?[i] ?? 1
-            let sa = src.a[i] * m
-            guard sa != 0 else { continue }
-            let k = 1 - sa
-            dst.r[i] = src.r[i] * m + dst.r[i] * k
-            dst.g[i] = src.g[i] * m + dst.g[i] * k
-            dst.b[i] = src.b[i] * m + dst.b[i] * k
-            dst.a[i] = sa + dst.a[i] * k
-        }
-    }
-
-    static func plusLighterWhite(_ dst: inout Image, _ v: [Float], alpha: Float) {
-        for i in 0..<count where v[i] != 0 {
-            let s = v[i] * alpha
-            dst.r[i] += s; dst.g[i] += s; dst.b[i] += s
-            dst.a[i] = min(1, dst.a[i] + s)
-        }
-    }
-
-    static func plusDarker(_ dst: inout Image, _ src: Image, alpha: Float) {
-        guard alpha > 0 else { return }
-        for i in 0..<count where src.a[i] != 0 {
-            let sa = src.a[i] * alpha, da = dst.a[i]
-            let oa = min(1, sa + da)
-            dst.r[i] = max(0, oa - ((da - dst.r[i]) + (sa - src.r[i] * alpha)))
-            dst.g[i] = max(0, oa - ((da - dst.g[i]) + (sa - src.g[i] * alpha)))
-            dst.b[i] = max(0, oa - ((da - dst.b[i]) + (sa - src.b[i] * alpha)))
-            dst.a[i] = oa
-        }
-    }
-
-    // MARK: blur
-
-    /// Separable Gaussian (sigma = RenderBox blur radius), zero outside the canvas.
-    static func gaussian(_ plane: [Float], sigma: Float) -> [Float] {
-        let r = Int((4 * sigma).rounded(.up))
-        var k = (-r...r).map { expf(-Float($0 * $0) / (2 * sigma * sigma)) }
-        let s = k.reduce(0, +)
-        k = k.map { $0 / s }
-        var tmp = [Float](repeating: 0, count: count)
-        var out = [Float](repeating: 0, count: count)
-        for y in 0..<n {
-            let base = y * n
-            for x in 0..<n {
-                let v = plane[base + x]
-                guard v != 0 else { continue }
-                let lo = max(0, x - r), hi = min(n - 1, x + r)
-                for t in lo...hi { tmp[base + t] += v * k[t - x + r] }
-            }
-        }
-        for y in 0..<n {
-            let lo = max(0, y - r), hi = min(n - 1, y + r)
-            for t in lo...hi {
-                let f = k[t - y + r], src = y * n, dstBase = t * n
-                for x in 0..<n { out[dstBase + x] += tmp[src + x] * f }
-            }
-        }
-        return out
-    }
-
-    /// Three-pass box approximation of a Gaussian (backdrop material blur over smooth content).
-    static func boxBlur(_ plane: [Float], sigma: Float) -> [Float] {
-        // ponytail: 3 box passes approximate the radius-64 backdrop blur; exact Gaussian if a
-        // textured backdrop ever shows the difference.
-        let w = Int((sqrtf(12 * sigma * sigma / 3 + 1)).rounded(.down)) | 1
-        let h = w / 2
-        var cur = plane
-        for _ in 0..<3 {
-            var next = [Float](repeating: 0, count: count)
-            for y in 0..<n {
-                var acc: Float = 0
-                let base = y * n
-                for x in -h..<(n + h) {
-                    if x + h < n, x + h >= 0 { acc += cur[base + x + h] }
-                    if x >= 0, x < n { next[base + x] = acc / Float(w) }
-                    if x - h >= 0, x - h < n { acc -= cur[base + x - h] }
-                }
-            }
-            cur = next
-            next = [Float](repeating: 0, count: count)
-            for x in 0..<n {
-                var acc: Float = 0
-                for y in -h..<(n + h) {
-                    if y + h < n, y + h >= 0 { acc += cur[(y + h) * n + x] }
-                    if y >= 0, y < n { next[y * n + x] = acc / Float(w) }
-                    if y - h >= 0, y - h < n { acc -= cur[(y - h) * n + x] }
-                }
-            }
-            cur = next
-        }
-        return cur
-    }
-
-    // MARK: distance fields
-
-    /// 1-D squared distance transform (Felzenszwalb & Huttenlocher).
-    static func dt1(_ f: [Float]) -> [Float] {
-        let m = f.count
-        var d = [Float](repeating: 0, count: m), v = [Int](repeating: 0, count: m)
-        var z = [Float](repeating: 0, count: m + 1)
-        var k = 0
-        z[0] = -.infinity; z[1] = .infinity
-        for q in 1..<m {
-            var s: Float
-            repeat {
-                let p = v[k]
-                s = ((f[q] + Float(q * q)) - (f[p] + Float(p * p))) / Float(2 * q - 2 * p)
-                if s <= z[k] { k -= 1 } else { break }
-            } while k >= 0
-            k += 1
-            v[k] = q; z[k] = s; z[k + 1] = .infinity
-        }
-        k = 0
-        for q in 0..<m {
-            while z[k + 1] < Float(q) { k += 1 }
-            let p = v[k]
-            d[q] = Float((q - p) * (q - p)) + f[p]
-        }
-        return d
-    }
-
-    /// Euclidean distance from each pixel to the nearest pixel where `feature` is true.
-    static func edt(_ feature: [Bool]) -> [Float] {
-        let big: Float = 1e12
-        var g = feature.map { $0 ? 0 : big }
-        for x in 0..<n {
-            let col = dt1((0..<n).map { g[$0 * n + x] })
-            for y in 0..<n { g[y * n + x] = col[y] }
-        }
-        for y in 0..<n {
-            let row = dt1(Array(g[(y * n)..<(y * n + n)]))
-            for x in 0..<n { g[y * n + x] = row[x].squareRoot() }
-        }
-        return g
-    }
-
-    /// Signed distance (px, positive inside) of alpha >= 0.5, and the outward unit normal.
-    static func sdf(_ alpha: [Float]) -> (d: [Float], nx: [Float], ny: [Float]) {
-        let inside = alpha.map { $0 >= 0.5 }
-        let din = edt(inside.map { !$0 }), dout = edt(inside)
-        var d = [Float](repeating: 0, count: count)
-        for i in 0..<count { d[i] = inside[i] ? din[i] - 0.5 : -(dout[i] - 0.5) }
-        var nx = [Float](repeating: 0, count: count), ny = nx
-        for y in 0..<n {
-            for x in 0..<n {
-                let i = y * n + x
-                let gx = x == 0 ? d[i + 1] - d[i] : (x == n - 1 ? d[i] - d[i - 1] : (d[i + 1] - d[i - 1]) / 2)
-                let gy = y == 0 ? d[i + n] - d[i] : (y == n - 1 ? d[i] - d[i - n] : (d[i + n] - d[i - n]) / 2)
-                let m = max((gx * gx + gy * gy).squareRoot(), 1e-9)
-                nx[i] = -gx / m; ny[i] = -gy / m
-            }
-        }
-        return (d, nx, ny)
-    }
-
-    static func fwidth(_ v: [Float], _ i: Int, _ x: Int, _ y: Int) -> Float {
-        let dx = x < n - 1 ? abs(v[i + 1] - v[i]) : 0
-        let dy = y < n - 1 ? abs(v[i + n] - v[i]) : 0
-        return dx + dy
     }
 
     static func sat(_ x: Float) -> Float { min(max(x, 0), 1) }
 
-    // MARK: glass shaders (decoded from IconRendering's default.metallib)
-
-    static func translucencyMask(_ d: [Float], translucency tr: Float, bounds: (Float, Float)) -> [Float] {
-        let ob = (1 - tr, Float(1)), cb = (Float(0.61), 1 - 0.8 * tr), bw: Float = 25.8
-        let t = d.map { sat($0 / bw) }
-        var out = [Float](repeating: 1, count: count)
-        for y in 0..<n {
-            let s = sat((Float(y) + 0.5 - bounds.0) / bounds.1)
-            let o1 = ob.1 + (ob.0 - ob.1) * s, o2 = cb.1 + (cb.0 - cb.1) * s
-            for x in 0..<n {
-                let i = y * n + x
-                let o = min(max(o2 + (o1 - o2) * t[i], 0), 1)
-                let sm = o * o * (3 - 2 * o)
-                let fw = min(max(fwidth(t, i, x, y), 1.0 / 1024), 2) * 0.833
-                let e = sat(t[i] / fw + 0.5)
-                out[i] = 1 + (sm - 1) * e
-            }
-        }
-        return out
-    }
-
-    static func glow(_ d: [Float], radius: Float = -42.38) -> [Float] {
-        let u = d.map { -$0 / radius }
-        var out = [Float](repeating: 0, count: count)
-        for y in 0..<n {
-            for x in 0..<n {
-                let i = y * n + x
-                let g = expf(-0.5 * u[i] * u[i])
-                let fw = min(max(fwidth(u, i, x, y), 1.0 / 1024), 2) * 0.833
-                out[i] = sat(u[i] / fw + 0.5) * g
-            }
-        }
-        return out
-    }
-
-    static func highlight(_ d: [Float], _ nx: [Float], _ ny: [Float], threshold: Float, bias: Float,
-                          light: (Float, Float)) -> [Float] {
-        let width: Float = 12, falloff: Float = 0.8
-        let xv = d.map { $0 - 6 }
-        var out = [Float](repeating: 0, count: count)
-        for y in 0..<n {
-            for x in 0..<n {
-                let i = y * n + x
-                let xi = xv[i]
-                guard xi > -2, xi < width + 2 else { continue }
-                let fw = min(max(fwidth(xv, i, x, y), 1.0 / 1024), 2) * 0.833
-                let a = sat((width - xi) / fw + 0.5) * sat(xi / fw + 0.5)
-                let m = 1 - falloff * sat(xi / width)
-                let nd = light.0 * nx[i] + light.1 * ny[i]
-                let q = sat((nd - threshold) / max(1 - threshold, 1.0 / 1024))
-                let den = max(1 + (1 - q) * bias, 1.0 / 1024)
-                out[i] = m * a * q / den
-            }
-        }
-        return out
-    }
-
-    // MARK: chiclet
-
-    /// Signed distance to the continuous-corner rounded rect (r = 230.4) within 100 px of the
-    /// canvas edge; +inf elsewhere (interior).
-    static let chicletDistance: [Float] = {
-        let r: Double = 230.4, s = Double(n)
-        let k = [1.52866483, 1.08849323, 0.86840689, 0.63149883, 0.07491139, 0.37282401, 0.16905939]
-        func P(_ a: Double, _ b: Double) -> (Double, Double) { (s - a * r, b * r) }
-        func bez(_ p: [(Double, Double)]) -> [(Double, Double)] {
-            (0..<16).map { j in
-                let t = Double(j) / 16, u = 1 - t
-                return (u * u * u * p[0].0 + 3 * u * u * t * p[1].0 + 3 * u * t * t * p[2].0 + t * t * t * p[3].0,
-                        u * u * u * p[0].1 + 3 * u * u * t * p[1].1 + 3 * u * t * t * p[2].1 + t * t * t * p[3].1)
-            }
-        }
-        let corner = bez([P(k[0], 0), P(k[1], 0), P(k[2], 0), P(k[3], k[4])])
-            + bez([P(k[3], k[4]), P(k[5], k[6]), P(k[6], k[5]), P(k[4], k[3])])
-            + bez([P(k[4], k[3]), (s, k[2] * r), (s, k[1] * r), (s, k[0] * r)])
-        var poly: [(Double, Double)] = []
-        for rot in 0..<4 {
-            let th = Double(rot) * .pi / 2, c = s / 2
-            for p in corner {
-                let x = p.0 - c, y = p.1 - c
-                poly.append((x * cos(th) - y * sin(th) + c, x * sin(th) + y * cos(th) + c))
-            }
-        }
-        var out = [Float](repeating: .infinity, count: count)
-        for py in 0..<n {
-            for px in 0..<n {
-                guard min(min(px, py), min(n - 1 - px, n - 1 - py)) < 100 else { continue }
-                let qx = Double(px) + 0.5, qy = Double(py) + 0.5
-                var best = Double.infinity, inside = false
-                for i in 0..<poly.count {
-                    let a = poly[i], b = poly[(i + 1) % poly.count]
-                    if (a.1 > qy) != (b.1 > qy), qx < (b.0 - a.0) * (qy - a.1) / (b.1 - a.1) + a.0 { inside.toggle() }
-                    let abx = b.0 - a.0, aby = b.1 - a.1
-                    let t = max(0, min(1, ((qx - a.0) * abx + (qy - a.1) * aby) / max(abx * abx + aby * aby, 1e-12)))
-                    let dx = qx - a.0 - t * abx, dy = qy - a.1 - t * aby
-                    best = min(best, dx * dx + dy * dy)
-                }
-                out[py * n + px] = Float(inside ? best.squareRoot() : -best.squareRoot())
-            }
-        }
-        return out
-    }()
-
-
-    /// Chiclet rim from icr9d `010-renderImage.xml`. The 44 px stroke is full on the outer
-    /// half and fades to 0 at 22 px inside (Alt1 light diagonal). Conic draws carry alpha 0.6
-    /// and 0.4. No residual table: the same stroke has to work on a custom background.
-    static let rimField: (stroke: [Float], border: [Float], specA: [Float], specB: [Float]) = {
-        let specA: [Float] = [1, 0.975586, 0.903809, 0.787109, 0.630371, 0.438965, 0.220703, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.220703, 0.438965, 0.630371, 0.787109, 0.903809, 0.975586, 1]
-        let specB: [Float] = [1, 0.966797, 0.868164, 0.708008, 0.492676, 0.230225, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.230225, 0.492676, 0.708008, 0.868164, 0.966797, 1]
-        func conic(_ stops: [Float], _ start: Float, _ x: Int, _ y: Int) -> Float {
-            var u = (atan2f(Float(y) + 0.5 - 512, Float(x) + 0.5 - 512) - start) / (2 * .pi)
-            u -= u.rounded(.down)
-            let f = u * Float(stops.count - 1)
-            let i = min(Int(f), stops.count - 2)
-            let t = f - Float(i)
-            return stops[i] * (1 - t) + stops[i + 1] * t
-        }
-        var stroke = [Float](repeating: 0, count: count)
-        var border = stroke, a = stroke, b = stroke
-        let d = chicletDistance
-        let half: Float = 22
-        for i in 0..<count {
-            let dist = d[i]
-            guard dist > -24, dist < 24 else { continue }
-            let y = i / n, x = i - y * n
-            let outer = sat(half + dist + 0.5)
-            let inner: Float = dist <= 0 ? 1 : sat((half - dist) / half)
-            let band = min(outer, inner)
-            stroke[i] = band
-            if band > 0 {
-                a[i] = conic(specA, -2.35619, x, y) * band
-                b[i] = conic(specB, 0.785398, x, y) * band
-            }
-            border[i] = sat((Float(8) / 3) / 2 - abs(dist) + 0.5)
-        }
-        return (stroke, border, a, b)
-    }()
-
-    /// The conic highlights (extended white 1.09961) sit over a white stroke.
-    /// Away from the highlights, actool 27.3 takes black to 20 and mid-gray to 138 in light.
-    static func applyRim(_ canvas: inout Image, uncovered: [Float], dark: Bool, background: IconComposerCompiler.Fill) {
-        let rim = rimField
-        let (a1, a2): (Float, Float) = dark ? (0.4, 0.25) : (0.6, 0.4)
-        func white(_ color: IconComposerCompiler.IconColor) -> Bool {
-            color.components.dropLast().allSatisfy { $0 == 1 }
-        }
-        let borderAlpha, borderColor: Float
-        if dark {
-            (borderAlpha, borderColor) = (0.15, 1)
-        } else {
-            switch background {
-            case .solid where IconComposerCompiler.isDark(background):
-                (borderAlpha, borderColor) = (0.15, 1)
-            case .solid(let c), .automaticGradient(let c):
-                (borderAlpha, borderColor) = (white(c) ? 0.12 : 0, 0)
-            case .gradient(let a, let b, _):
-                (borderAlpha, borderColor) = (white(a) || white(b) ? 0.12 : 0, 0)
-            }
-        }
-        for i in 0..<count {
-            if rim.stroke[i] > 0 {
-                let a = rim.stroke[i] * (dark ? 0.05 : 0.08)
-                canvas.r[i] += (1 - canvas.r[i]) * a
-                canvas.g[i] += (1 - canvas.g[i]) * a
-                canvas.b[i] += (1 - canvas.b[i]) * a
-            }
-            for spec in [rim.specA[i] * a1, rim.specB[i] * a2] where spec > 0 {
-                let k = 1 - spec, src = 1.09961 * spec
-                canvas.r[i] = src + canvas.r[i] * k
-                canvas.g[i] = src + canvas.g[i] * k
-                canvas.b[i] = src + canvas.b[i] * k
-                canvas.a[i] = spec + canvas.a[i] * k
-            }
-            let bc = rim.border[i] * uncovered[i]
-            if bc > 0 {
-                let a = borderAlpha * bc, k = 1 - a, src = borderColor * a
-                canvas.r[i] = src + canvas.r[i] * k
-                canvas.g[i] = src + canvas.g[i] * k
-                canvas.b[i] = src + canvas.b[i] * k
-                canvas.a[i] = a + canvas.a[i] * k
-            }
-        }
-    }
-
-
     // MARK: render
 
+    struct Output {
+        let bgra: [UInt8]
+        let gray16: [UInt8]?
+    }
+
+    /// A layer at its place on the canvas, in one appearance.
+    private struct Part {
+        private typealias C = IconComposerCompiler
+        private let image: IconComposerCompiler.LoadedImage
+        private let placement: Placement
+        let size, origin: (Int, Int)
+        let fill: IconComposerCompiler.Fill?
+        let hasGlass, isVector: Bool
+        let opacity: Float
+        let mode: UInt32
+        /// The glass of an SVG has the shape a fill for the layer has.
+        let drawing, shape: SVGPaints.Drawing?
+        /// The boxes around what is painted and around the glass.
+        let area, glassArea: SIMD4<Float>?
+
+        init(_ layer: IconComposerCompiler.Layer, image: IconComposerCompiler.LoadedImage,
+             group: IconComposerCompiler.Group, fill: IconComposerCompiler.Fill?, appearance: Appearance?) {
+            let rect = C.placedRect(image: image, layer: layer, group: group)
+            let size = (rect.w, rect.h), origin = (rect.ox, rect.oy)
+            let placement = Placement(image, size: size, origin: origin)
+            self.image = image
+            self.placement = placement
+            self.fill = fill
+            self.size = size
+            self.origin = origin
+            hasGlass = layer.glass(appearance)
+            isVector = layer.imageName(appearance).lowercased().hasSuffix(".svg")
+            opacity = C.resolveOpacity(layer.opacities, appearance: appearance)
+            mode = C.blendModeWord(C.specializedValue(layer.blends, appearance: appearance))
+            shape = image.shape?.fitted(to: size, isFill: fill != nil)
+            drawing = fill == nil ? image.drawing?.fitted(to: size) : shape
+            if let shape, let drawing {
+                area = drawing.extent(size: size, origin: origin)
+                glassArea = fill == nil ? shape.extent(size: size, origin: origin) : area
+            } else if isVector {
+                area = bounds(placement(Self.alpha(image, asShape: fill != nil)))
+                glassArea = fill != nil || image.mask == nil ? area : bounds(placement(Self.alpha(image, asShape: true)))
+            } else {
+                area = SIMD4(Float(origin.0), Float(origin.1), Float(origin.0 + size.0), Float(origin.1 + size.1))
+                glassArea = area
+            }
+        }
+
+        /// What the layer covers, or what its glass does.
+        func coverage(asShape: Bool) -> [Float] { placement(Self.alpha(image, asShape: asShape)) }
+
+        private static func alpha(_ image: IconComposerCompiler.LoadedImage, asShape: Bool) -> [Float] {
+            asShape ? image.mask?.map { Float($0) / 255 } ?? alpha(image, asShape: false) : image.pixels.map { Float($0.a) / 255 }
+        }
+
+        /// A bitmap, or what librsvg has made of an SVG, premultiplied.
+        func raster(tinted: Bool) -> Image {
+            let pixels = tinted ? image.tintedPixels ?? image.pixels : image.pixels
+            let alpha = fill == nil ? pixels.map { Float($0.a) / 255 } : Self.alpha(image, asShape: true)
+            var out = Image(count: 0)
+            out.r = placement(zip(pixels, alpha).map { Float($0.r) / 255 * $1 })
+            out.g = placement(zip(pixels, alpha).map { Float($0.g) / 255 * $1 })
+            out.b = placement(zip(pixels, alpha).map { Float($0.b) / 255 * $1 })
+            out.a = placement(alpha)
+            return out
+        }
+    }
+
     static func render(model: IconComposerCompiler.IconModel, images: [String: IconComposerCompiler.LoadedImage],
-                       appearance: Appearance?) -> [UInt8] {
+                       appearance: Appearance?) -> Output {
+        var distances = IconDistance.Cache()
+        return render(model: model, images: images, appearance: appearance, distances: &distances)
+    }
+
+    static func render(model: IconComposerCompiler.IconModel, images: [String: IconComposerCompiler.LoadedImage],
+                       appearance: Appearance?, distances: inout IconDistance.Cache) -> Output {
         typealias C = IconComposerCompiler
         let tinted = appearance == .tinted
         var fillForRim = tinted ? nil : Optional(C.backgroundFill(model, appearance: appearance))
@@ -610,132 +310,218 @@ enum GlassRender {
                             C.IconColor(colorSpaceID: 2, components: [0.753, 1]))
         }
         var canvas = Image(fill: 0, 0, 0, 1)
-        if let fill = fillForRim {
-            let opaque = stops(fill).map { (color: ($0.color.0, $0.color.1, $0.color.2, Float(1)), location: $0.location) }
-            for y in 0..<n {
-                let c = sample(opaque, at: (Float(y) + 0.5 - 102.4) / 819.2, smooth: false)
-                for x in 0..<n { canvas.r[y * n + x] = c.0; canvas.g[y * n + x] = c.1; canvas.b[y * n + x] = c.2 }
+        // The 32 px RGB pattern belongs to the background, including tinted black.
+        // An opaque layer hides it and a translucent layer lets it through.
+        let opaque = fillForRim.map { fill in
+            stops(fill).map { (color: ($0.color.0, $0.color.1, $0.color.2, Float(1)), location: $0.location) }
+        }
+        let noise = IconColorPipeline.noise
+        // A backdrop read adds a one-pixel border to the working target.
+        let inset = model.groups.contains { group in
+            C.resolveBlur(group.blurs, appearance: appearance) > 0 && group.opacity(appearance) > 0
+                && group.layers.contains { $0.glass(appearance) && images[$0.imageName(appearance)] != nil }
+        } ? 1 : 0
+        func background(row y: Int) -> (Int) -> SIMD3<Float> {
+            let t = (Float(y) + 0.5) * (1.25 / Float(n)) - 0.125
+            let c = opaque.map { sample($0, at: t, smooth: false) } ?? (0, 0, 0, 1)
+            let row = (y + inset) % 32 * 32
+            return { x in
+                let j = (row + (x + inset) % 32) * 3
+                return SIMD3(IconColorPipeline.half(c.0 + noise[j]), IconColorPipeline.half(c.1 + noise[j + 1]),
+                             IconColorPipeline.half(c.2 + noise[j + 2]))
             }
         }
-        // system-light records 0.04/0.2. Custom light and dark record 0.08/0.3 (icr-alt1/010).
-        let systemLight = fillForRim == C.presetFill("system-light")
-        let glassAlphas: (Float, Float, Float) = systemLight ? (0.03, 0.04, 0.2) : (0.03, 0.08, 0.3)
+        for y in 0..<n {
+            let color = background(row: y)
+            for x in 0..<n {
+                let i = y * n + x, c = color(x)
+                canvas.r[i] = c.x
+                canvas.g[i] = c.y
+                canvas.b[i] = c.z
+            }
+        }
+        let contrast = fillForRim.map(IconRim.contrast)
         var covered = [Float](repeating: 1, count: count)
         for group in model.groups.reversed() {
             let groupOpacity = group.opacity(appearance)
             guard groupOpacity > 0 else { continue }
+            let spec = C.resolveShadow(group.shadows, appearance: appearance)
+            func fill(_ layer: C.Layer, _ image: C.LoadedImage) -> C.Fill? {
+                (appearance == .dark ? C.automaticDarkFill(model, layer: layer, lightShape: image.lightShape) : nil)
+                    ?? C.resolveFill(layer.fills, appearance: appearance)
+            }
+            var shadow = IconShadow(colored: !tinted && spec.kind == "layer-color",
+                                    opacity: spec.style == 0 ? 0 : spec.opacity * groupOpacity)
+            // An out-of-gamut SVG solid promotes the group's monochrome
+            // surface to extended gray. That surface stays in half precision.
+            let extended = tinted && group.layers.contains {
+                images[$0.imageName(appearance)]?.drawing?.needsExtendedColor == true
+            }
+            let surface: IconBlend.Surface = tinted && !extended ? .tinted : .color
             var content = Image()
-            var glassImage = Image()
-            var minY = Int.max, maxY = Int.min
-            var glass = false
-            for layer in group.layers.reversed() {
-                let imageName = layer.imageName(appearance)
-                guard let image = images[imageName] else { continue }
-                let rect = C.placedRect(image: image, layer: layer, group: group)
-                let (ox, oy, pw, ph) = (rect.ox, rect.oy, rect.w, rect.h)
-                let inherited = appearance == .dark
-                    ? C.automaticDarkFill(model, layer: layer, lightShape: image.lightShape) : nil
-                var placed = place(image, size: (pw, ph), origin: (ox, oy),
-                                   mask: inherited == nil ? nil : image.darkMask, tinted: tinted)
-                let fill = inherited ?? C.resolveFill(layer.fills, appearance: appearance)
-                if inherited != nil {
-                    let peak = placed.a.max() ?? 0
-                    if peak > 0.05 {
-                        for i in 0..<count where placed.a[i] > 0 { placed.a[i] = min(1, placed.a[i] / peak) }
+            var glassMask: [Float]?
+            var field: IconGlass?
+            let lightsLayers = group.lightsLayers(appearance)
+            var drawn = false
+            // Where the layers with glass are: the translucency fades over it, the backdrop blurs in it.
+            var low = SIMD2<Float>(repeating: .infinity), high = SIMD2<Float>(repeating: -.infinity)
+            let parts = group.layers.reversed().compactMap { layer in
+                images[layer.imageName(appearance)].map {
+                    Part(layer, image: $0, group: group, fill: fill(layer, $0), appearance: appearance)
+                }
+            }
+            // The layers of a group share a texture that is as large as all of
+            // them. The pixels and the noise of each one count from its corner.
+            let painted = parts.filter { $0.opacity > 0 }.compactMap(\.area)
+            let page = painted.count > 1 ? SVGPaints.Drawing.enclosing(painted) : nil
+            for part in parts {
+                let (size, origin, fill) = (part.size, part.origin, part.fill)
+                let corner = (page ?? part.area).map { SIMD2(Int($0.x), Int($0.y)) } ?? .zero
+                let drawing = fill == nil ? part.drawing : part.drawing?.settled(size: size, origin: origin, shift: 0 &- corner)
+                var silhouette = part.hasGlass ? glassMask ?? [Float](repeating: 0, count: count) : nil
+                if part.hasGlass { glassMask = nil }
+                var placed: Image
+                if let drawing, let shape = part.shape?.settled(size: size, origin: origin, shift: SIMD2(1, 1)) {
+                    if fill != nil, page == nil, shape.isCut == drawing.isCut {
+                        placed = shape.draw(size: size, origin: origin, tinted: tinted, silhouette: &silhouette)
+                    } else {
+                        var none: [Float]?
+                        placed = drawing.draw(size: size, origin: origin, tinted: tinted, silhouette: &none, page: page)
+                        if part.hasGlass {
+                            _ = shape.draw(size: size, origin: origin, tinted: false, silhouette: &silhouette)
+                        }
+                    }
+                } else {
+                    placed = part.raster(tinted: tinted)
+                    if part.hasGlass, part.isVector {
+                        let covered = fill == nil ? part.coverage(asShape: true) : placed.a
+                        for i in 0..<count where covered[i] > 0 {
+                            let a = min(covered[i], 1), below = silhouette?[i] ?? 0
+                            silhouette?[i] = IconColorPipeline.halfFMA(below, 1 - a, a)
+                        }
+                    } else if part.hasGlass {
+                        IconDistance.addBitmap(placed.a, to: &silhouette!)
                     }
                 }
-                let rows = imageName.lowercased().hasSuffix(".svg") ? rowBounds(placed.a) : (top: oy, height: ph)
-                guard let rows else { continue }
-                minY = min(minY, rows.top)
-                maxY = max(maxY, rows.top + rows.height)
-                if var fill {
-                    if tinted { fill = GlassRender.tinted(fill) }
-                    let fillStops = stops(fill)
+                if part.hasGlass, let area = part.glassArea {
+                    low = pointwiseMin(low, area.lowHalf)
+                    high = pointwiseMax(high, area.highHalf)
+                    drawn = true
+                }
+                if let silhouette {
+                    if lightsLayers {
+                        let own = distances.field(silhouette)
+                        if field == nil { field = own } else { field?.cover(with: own) }
+                    } else {
+                        glassMask = silhouette
+                    }
+                }
+                guard part.opacity > 0, let area = part.area else { continue }
+                drawn = true
+                let layerStops = fill.map { stops($0, monochrome: tinted) }
+                if let fillStops = layerStops {
+                    let projection = fillStops.count > 1 ? drawing?.layerGradient(
+                        size: size, origin: origin, viewport: corner) : nil
                     for y in 0..<n {
-                        let c = sample(fillStops, at: (Float(y - rows.top) + 0.5) / Float(rows.height), smooth: true)
+                        let row = sample(fillStops, at: (Float(y) + 0.5 - area.y) / (area.w - area.y), smooth: true)
                         for x in 0..<n {
                             let i = y * n + x
+                            guard placed.a[i] > 0 else { continue }
+                            let c = projection?.sample(x, y).map {
+                                sample(fillStops, at: $0.center.z, smooth: true, projected: true)
+                            } ?? row
                             let a = placed.a[i] * c.3
-                            placed.r[i] = c.0 * a; placed.g[i] = c.1 * a; placed.b[i] = c.2 * a; placed.a[i] = a
+                            if fillStops.count > 1 {
+                                let j = (((y - corner.y) & 31) * 32 + ((x - corner.x) & 31)) * 3
+                                let cover = placed.a[i]
+                                func channel(_ value: Float, _ dither: Float) -> Float {
+                                    IconColorPipeline.halfFMA(c.3, dither, value * c.3) * cover
+                                }
+                                placed.r[i] = channel(c.0, noise[j])
+                                placed.g[i] = channel(c.1, noise[j + 1])
+                                placed.b[i] = channel(c.2, noise[j + 2])
+                            } else {
+                                placed.r[i] = c.0 * a
+                                placed.g[i] = c.1 * a
+                                placed.b[i] = c.2 * a
+                            }
+                            placed.a[i] = a
                         }
                     }
                 }
-                let opacity = C.resolveOpacity(layer.opacities, appearance: appearance)
-                if opacity != 1 {
-                    for i in 0..<count {
-                        placed.r[i] *= opacity; placed.g[i] *= opacity
-                        placed.b[i] *= opacity; placed.a[i] *= opacity
-                    }
-                }
-                if tinted, fill == nil {
+                if tinted, fill == nil, drawing == nil {
                     for i in 0..<count where placed.a[i] > 0 {
-                        let v = 0.2126 * placed.r[i] + 0.7152 * placed.g[i] + 0.0722 * placed.b[i]
-                        placed.r[i] = v; placed.g[i] = v; placed.b[i] = v
+                        let v = IconBlend.luma(IconColorPipeline.half(placed.r[i]), IconColorPipeline.half(placed.g[i]),
+                                               IconColorPipeline.half(placed.b[i]))
+                        placed.r[i] = v
+                        placed.g[i] = v
+                        placed.b[i] = v
                     }
                 }
-                over(&content, placed)
-                if layer.glass(appearance) {
-                    over(&glassImage, placed)
-                    glass = true
-                }
+                shadow?.add(drawing, placed: placed, size: size, origin: origin, extent: area,
+                            fill: layerStops, mode: part.mode, opacity: part.opacity)
+                IconBlend.draw(placed, on: &content, mode: part.mode, surface: surface, opacity: part.opacity)
             }
-            guard minY < maxY else { continue }
-            let bounds = (Float(minY), Float(maxY - minY))
-            // No shadow in the icon still draws neutral black plus-darker at 0.05.
-            // Explicit layer-color keeps opacity * 0.5. Neutral stays black at opacity * 0.1.
-            let shadowSpec = C.resolveShadow(group.shadows, appearance: appearance)
-            let colored = !tinted && shadowSpec.kind == "layer-color"
-            let opacity = shadowSpec.style == 0 ? 0 : shadowSpec.opacity * groupOpacity
-            var shadow = Image()
-            for y in 16..<n {
-                for x in 16..<n {
-                    let s = (y - 16) * n + (x - 16), d = y * n + x
-                    shadow.a[d] = content.a[s]
-                    if colored { shadow.r[d] = content.r[s]; shadow.g[d] = content.g[s]; shadow.b[d] = content.b[s] }
-                }
-            }
-            shadow.a = gaussian(shadow.a, sigma: 22.4)
-            if colored {
-                shadow.r = gaussian(shadow.r, sigma: 22.4)
-                shadow.g = gaussian(shadow.g, sigma: 22.4)
-                shadow.b = gaussian(shadow.b, sigma: 22.4)
-            }
-            let alpha: Float = colored ? opacity * 0.5 : opacity * 0.1
-            plusDarker(&canvas, shadow, alpha: alpha)
-            let shape = sdf(content.a)
-            if C.resolveBlur(group.blurs, appearance: appearance) > 0 {
-                let r = boxBlur(canvas.r, sigma: 64), g = boxBlur(canvas.g, sigma: 64), b = boxBlur(canvas.b, sigma: 64)
-                for i in 0..<count where shape.d[i] >= 0 { canvas.r[i] = r[i]; canvas.g[i] = g[i]; canvas.b[i] = b[i] }
-            }
-            blendGroup(&content, over: canvas, mode: group.blendMode(appearance), opacity: groupOpacity)
+            guard drawn else { continue }
+            if tinted { IconBlend.resolveTint(&content, extended: extended) }
+            shadow?.draw(on: &canvas)
             let tr = C.resolveTranslucency(group.translucency, appearance: appearance)
-            let mask = glass && tr > 0 ? translucencyMask(shape.d, translucency: tr, bounds: bounds) : nil
-            over(&canvas, content, mask: mask)
-            if glass {
-                let field = sdf(glassImage.a)
-                plusLighterWhite(&canvas, glow(field.d), alpha: glassAlphas.0 * groupOpacity)
-                if group.specular(appearance) {
-                    plusLighterWhite(&canvas, highlight(field.d, field.nx, field.ny, threshold: -1.01, bias: -1, light: (1, 0)),
-                                     alpha: glassAlphas.1 * groupOpacity)
-                    plusLighterWhite(&canvas, highlight(field.d, field.nx, field.ny, threshold: -0.309017, bias: 0,
-                                                        light: (-0.707107, -0.707107)), alpha: glassAlphas.2 * groupOpacity)
-                }
+            if let glassMask { field = distances.field(glassMask) }
+            if !(low.y < high.y) { field = nil }
+            let blur = C.resolveBlur(group.blurs, appearance: appearance)
+            if let field, blur > 0 {
+                let backdrop = IconBackdrop(radius: 64 * min(blur, 1), low: low, high: high)
+                backdrop.apply(to: &canvas, field: field, background: background)
             }
-            for i in 0..<count { covered[i] *= 1 - min(1, content.a[i]) }
+            let mask = tr > 0 ? field?.translucency(tr, bounds: (low.y, high.y - low.y)) : nil
+            IconBlend.draw(content, on: &canvas, mode: group.blendMode(appearance), surface: .canvas,
+                           opacity: groupOpacity, mask: mask)
+            field?.illuminate(&canvas, specular: group.specular(appearance), brightBackground: contrast == .bright,
+                              opacity: groupOpacity, inset: inset)
+            let opacityForClip = IconColorPipeline.half(groupOpacity)
+            for i in 0..<count where content.a[i] != 0 {
+                let k = IconColorPipeline.halfFMA(-content.a[i], opacityForClip, 1)
+                covered[i] = IconColorPipeline.half(covered[i] * k)
+            }
         }
-        if let fillForRim {
-            applyRim(&canvas, uncovered: covered, dark: appearance == .dark, background: fillForRim)
+        if let contrast {
+            IconRim.apply(to: &canvas, uncovered: covered, dark: appearance == .dark,
+                          contrast: contrast, inset: inset)
         }
         var out = [UInt8](repeating: 255, count: count * 4)
+        var converter = IconColorPipeline.Converter()
+        let bias = IconColorPipeline.bias
+        var monochrome = tinted
+        func color(_ i: Int) -> SIMD3<Float> {
+            let a = max(canvas.a[i], 1e-6)
+            return SIMD3(canvas.r[i] / a, canvas.g[i] / a, canvas.b[i] / a)
+        }
         for y in 0..<n {
             for x in 0..<n {
                 let i = y * n + x
-                let a = max(canvas.a[i], 1e-6)
-                let c = (canvas.r[i] / a, canvas.g[i] / a, canvas.b[i] / a)
-                func q(_ v: Float) -> UInt8 { UInt8(min(max(v * 255, 0), 255).rounded()) }
-                out[i * 4] = q(c.2); out[i * 4 + 1] = q(c.1); out[i * 4 + 2] = q(c.0)
+                let rgb = converter.convert(color(i))
+                // CoreUI checks for color on the undithered 8-bit image.
+                if monochrome {
+                    let g = (Int(rgb.y) + 128) / 257
+                    monochrome = (Int(rgb.x) + 128) / 257 == g && (Int(rgb.z) + 128) / 257 == g
+                }
+                let d = Int(bias[(y % 127) * 127 + x % 127])
+                out[i * 4] = UInt8((Int(rgb.z) + d) / 257)
+                out[i * 4 + 1] = UInt8((Int(rgb.y) + d) / 257)
+                out[i * 4 + 2] = UInt8((Int(rgb.x) + d) / 257)
             }
         }
-        return out
+        guard monochrome else { return Output(bgra: out, gray16: nil) }
+        var extended = [UInt8](repeating: 0, count: count * 4)
+        for i in 0..<count {
+            let j = i * 4
+            out[j] = out[j + 1]
+            out[j + 2] = out[j + 1]
+            let gray = IconColorPipeline.extendedGray(color(i))
+            extended[j] = UInt8(truncatingIfNeeded: gray)
+            extended[j + 1] = UInt8(gray >> 8)
+            extended[j + 3] = 0x3c // opaque (half 1.0)
+        }
+        return Output(bgra: out, gray16: extended)
     }
 }

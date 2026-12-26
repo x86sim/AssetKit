@@ -127,7 +127,7 @@ struct ActoolParityTests {
         guard case .gradient(_, let bottom, let axis)? = fill else { Issue.record("no gradient"); return }
         #expect(bottom.colorSpaceID == 2)
         #expect(abs(axis.stop.x - 0.50579) < 1e-4)
-        let model = try IconComposerCompiler.parseModel(["groups": [["name": "Background", "layers": [] as [Any]]]])
+        let model = try IconComposerCompiler.parseModel(["groups": [["name": "Background", "layers": [["image-name": "a.svg"]]]]])
         #expect(model.groups.first?.name == "Background")
     }
 }

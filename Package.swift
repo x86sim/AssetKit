@@ -28,7 +28,8 @@ let package = Package(
             dependencies: [
                 .product(name: "PNG", package: "swift-png"),
                 "CLZFSE",
-            ]
+            ],
+            resources: [.embedInCode("IconComposer/Dither.dat")]
         ),
         .testTarget(
             name: "AssetKitTests",

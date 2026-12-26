@@ -952,10 +952,14 @@ struct IconComposerFillTests {
         #expect(bgra[i..<(i + 3)].allSatisfy { abs(Int($0) - center) <= 1 }, "\(bgra[i..<(i + 3)])")
     }
 
-    @Test("A group hidden outright is absent from every stack")
+    @Test("A group that is hidden outright or has no visible layer is absent from every stack")
     func hiddenGroup() throws {
-        let model = try C.parseModel(["groups": [["hidden": true, "layers": [["image-name": "unused.svg"]]]]])
-        #expect(model.groups.isEmpty)
+        let model = try C.parseModel(["groups": [
+            ["hidden": true, "layers": [["image-name": "unused.svg"]]],
+            ["layers": [["image-name": "unused.svg", "hidden": true]]],
+            ["layers": [["image-name": "unused.svg", "hidden": true], ["image-name": "shape.svg"]]],
+        ]])
+        #expect(model.groups.map { $0.layers.map(\.imageName) } == [["shape.svg"]])
     }
 
     static let groupRows: [(String, [String])] = [
