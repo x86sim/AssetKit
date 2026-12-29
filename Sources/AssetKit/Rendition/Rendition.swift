@@ -61,6 +61,8 @@ struct SymbolVectorBody: Sendable {
     var glyphWeight: UInt16
     /// Glyph-size key token: 1 Small, 2 Medium, 3 Large.
     var glyphSize: UInt16
+    var layerFlags: UInt32 = 0
+    var templateVersion: Float = 0
     /// Name-identifier token (CRC32 of the asset name & 0xFFFF).
     var identifier: UInt16
     /// Font metrics at the 17 pt reference size, from the template Guides

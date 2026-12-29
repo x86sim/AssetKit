@@ -67,6 +67,11 @@ public enum SymbolTemplate {
         /// 4, `Ultralight-S` 1, `Black-S` 9): the weight's rank in actool's
         /// list. Layers of one size class differ only by this token.
         var weight: UInt16
+        var style: String = ""
+        var templateVersion: Float = 0
+        var layerFlags: UInt32 {
+            (style.contains(".multicolor-") ? 1 : 0) | (style.contains(".hierarchical-") ? 2 : 0)
+        }
         var children: [Node]
         /// The layer group's own translate (dropped in the rewrite but
         /// needed to place the drawing relative to the guides).
@@ -135,6 +140,8 @@ public enum SymbolTemplate {
             return Layer(
                 sizeClass: sizeClass,
                 weight: weight,
+                style: delegate.layerStyle,
+                templateVersion: delegate.templateVersion,
                 children: node.children,
                 translation: node.translation ?? (0, 0),
                 linear: node.linear
@@ -180,10 +187,46 @@ public enum SymbolTemplate {
         /// Text of the <style> element: CSS class rules ("SF Symbols" templates from Apple's CoreSVG writer style
         /// their wireframe paths through a class: `.SFSymbolsPreviewWireframe {...stroke-width:0.5}`)
         private var styleText = ""
+        // Keep the SF Symbols paint rules, not the template's guide and preview styles.
+        // A rule can give several numbered layers the same paint.
+        var paintRules: [String: String] {
+            var rules: [String: String] = [:]
+            for rule in styleText.split(separator: "}") {
+                let parts = rule.split(separator: "{", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let declarations = parts[1].split(separator: ";").compactMap { item -> String? in
+                    let pair = item.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    guard pair.count == 2, ["fill", "opacity", "fill-opacity"].contains(pair[0]),
+                          !pair[1].lowercased().contains("url(") else { return nil }
+                    return pair[0] + ":" + pair[1] + ";"
+                }.joined()
+                guard !declarations.isEmpty else { continue }
+                for selector in parts[0].split(separator: ",") {
+                    let name = selector.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard name.wholeMatch(of: /\.(monochrome|multicolor|hierarchical)-[0-9]+(:[a-zA-Z0-9_-]+)?/) != nil else { continue }
+                    rules[name, default: ""] += declarations
+                }
+            }
+            return rules
+        }
+
+        var layerStyle: String {
+            let rules = paintRules
+            return rules.keys.sorted().map { $0 + "{" + rules[$0, default: ""] + "}" }.joined()
+        }
+
         private var inStyle = false
+        private var versionText = ""
+        var templateVersion: Float {
+            let text = versionText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard text.hasPrefix("Template v."), let value = Float(text.dropFirst("Template v.".count)),
+                  value.isFinite, value > 0 else { return 0 }
+            return value
+        }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             if inStyle { styleText += string }
+            if stack.contains(where: { $0.id == "template-version" }) { versionText += string }
         }
 
         /// Half the stroke width a class rule gives (0 without a stroke)
@@ -239,7 +282,20 @@ public enum SymbolTemplate {
                 let geometry: Set<String> = name == "path" ? ["d"] : ["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "points", "x1", "y1", "x2", "y2"]
                 // Apple's rewrite keeps editor attributes under their local name, after the plain ones
                 // (IceCubes' rocket.fill: `sodipodi:nodetypes` becomes a trailing `nodetypes`).
-                let attributes = attrs.filter { !geometry.contains($0.key) && $0.key != "id" }
+                var painted = attrs
+                if let classes = attrs["class"] {
+                    let rules = paintRules
+                    for name in classes.split(whereSeparator: { $0.isWhitespace }) {
+                        guard let style = rules["." + name] else { continue }
+                        for item in style.split(separator: ";") {
+                            let pair = item.split(separator: ":", maxSplits: 1)
+                            if pair.count == 2, attrs[String(pair[0])] == nil {
+                                painted[String(pair[0])] = String(pair[1])
+                            }
+                        }
+                    }
+                }
+                let attributes = painted.filter { !geometry.contains($0.key) && $0.key != "id" }
                     .sorted { ($0.key.contains(":") ? 1 : 0, $0.key) < ($1.key.contains(":") ? 1 : 0, $1.key) }
                     .map { (name: String($0.key.split(separator: ":").last!), value: $0.value) }
                 push(Node(id: id, translation: translation, linear: linear, transform: attrs["transform"], strokeHalfWidth: strokeHalf, pathData: d, attributes: attributes, children: []))
@@ -611,6 +667,9 @@ public enum SymbolTemplate {
     static func rewrittenSVG(layer: Layer, bounds: Bounds, scale: Double) -> Data {
         var out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         out += "<svg version=\"1.1\" viewBox=\"0 0 \(number(bounds.width * scale)) \(number(bounds.height * scale))\">"
+        if !layer.style.isEmpty {
+            out += "<defs><style>\(escaped(layer.style))</style></defs>"
+        }
         let m = layer.linear
         out += "<g id=\"s\" transform=\"matrix(\(number(m.a * scale)) \(number(m.b * scale)) "
         out += "\(number(m.c * scale)) \(number(m.d * scale)) "

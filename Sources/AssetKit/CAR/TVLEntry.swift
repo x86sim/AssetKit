@@ -52,6 +52,7 @@ enum TVLEntry {
     /// margin, left margin, right margin at that size. `sizes` carries the
     /// (cachedIndex, pointSize) pairs — present only on the Medium vector.
     case glyphMetrics(
+        templateVersion: Float,
         pointSize: UInt32,
         baseline: Float,
         capline: Float,
@@ -59,8 +60,8 @@ enum TVLEntry {
         right: Float,
         sizes: [(index: UInt32, pointSize: UInt32)]?)
 
-    /// Type 1019 (12-byte value): symbol glyph flags, always (1, 0, 0).
-    case glyphSizes
+    /// Type 1019 (12-byte value): symbol glyph flags (version, rendering mode, layer flags).
+    case glyphSizes(flags: UInt32)
     /// Escape hatch for the Icon Composer layered renditions (stacks,
     /// groups, gradients), whose TVL vocabularies are their own: the bytes
     /// are emitted verbatim, layout documented at the encoding site.
@@ -128,14 +129,14 @@ enum TVLEntry {
             }
             w.writeLE(UInt16(0))
             w.writeLE(UInt16(0))
-        case .glyphMetrics(let pointSize, let baseline, let capline, let left, let right, let sizes):
+        case .glyphMetrics(let templateVersion, let pointSize, let baseline, let capline, let left, let right, let sizes):
             w.writeLE(UInt32(1018))
             var value = ByteWriter()
             value.writeLE(UInt32(3))
             value.writeLE(pointSize)
             value.writeLE(baseline.bitPattern)
             value.writeLE(capline.bitPattern)
-            value.writeLE(Float(0).bitPattern)
+            value.writeLE(templateVersion.bitPattern)
             value.writeLE(left.bitPattern)
             value.writeLE(right.bitPattern)
             value.writeLE(left.bitPattern)
@@ -148,12 +149,12 @@ enum TVLEntry {
             }
             w.writeLE(UInt32(value.offset))
             w.write(value.data)
-        case .glyphSizes:
+        case .glyphSizes(let flags):
             w.writeLE(UInt32(1019))
             w.writeLE(UInt32(12))
             w.writeLE(UInt32(1))
             w.writeLE(UInt32(0))
-            w.writeLE(UInt32(0))
+            w.writeLE(flags)
         case .rawBytes(let tag, let payload):
             w.writeLE(tag)
             w.writeLE(UInt32(payload.count))

@@ -133,3 +133,30 @@ struct SymbolTemplateTests {
         #expect(parsed.layers.map(\.sizeClass) == [2])
     }
 }
+
+@Test("Preserve layer paint rules and mark the vector glyph as multicolor and hierarchical")
+func symbolLayerPaint() throws {
+    let source = """
+    <svg><text id="template-version"><tspan>Template v.3.0</tspan></text><style>
+        .guide { fill:blue; }
+        .monochrome-0, .monochrome-1 { fill:black; }
+        .multicolor-1:custom { fill:red; opacity:1; }
+        .hierarchical-1:secondary { fill:gray; }
+    </style>
+    <g id="Guides"><line id="Baseline-M" y1="100"/><line id="Capline-M" y1="30"/></g>
+    <g id="Symbols"><g id="Regular-M">
+        <path class="monochrome-0" d="M0 0 L4 4"/>
+        <path class="monochrome-1 multicolor-1:custom hierarchical-1:secondary" d="M5 5 L10 10"/>
+    </g></g></svg>
+    """
+    let parsed = try SymbolTemplate.parse(Data(source.utf8), asset: "badge", filename: "badge.svg")
+    let layer = try #require(parsed.layers.first)
+    #expect(layer.layerFlags == 3)
+    #expect(layer.templateVersion == 3)
+    let bytes = SymbolTemplate.rewrittenSVG(layer: layer, bounds: SymbolTemplate.bounds(of: layer), scale: 0.17)
+    let svg = String(decoding: bytes, as: UTF8.self)
+    #expect(svg.contains(".multicolor-1:custom{fill:red;opacity:1;}"))
+    #expect(svg.contains(".monochrome-1{fill:black;}"))
+    #expect(!svg.contains(".guide"))
+    #expect(svg.contains("fill=\"gray\""))
+}
