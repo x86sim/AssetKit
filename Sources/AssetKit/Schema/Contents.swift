@@ -180,11 +180,44 @@ struct ImageSetContents: Codable, Sendable {
     struct Resizing: Codable, Sendable {
         struct Insets: Codable, Sendable {
             var top, left, bottom, right: UInt32?
+
+            init(from decoder: any Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                top = try Resizing.pixels(values, .top)
+                left = try Resizing.pixels(values, .left)
+                bottom = try Resizing.pixels(values, .bottom)
+                right = try Resizing.pixels(values, .right)
+            }
         }
         struct Center: Codable, Sendable {
             var width, height: UInt32?
             var mode: String?
+
+            /// actool keeps at least one pixel of the center.
+            init(from decoder: any Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                width = try Resizing.pixels(values, .width, atLeast: 1)
+                height = try Resizing.pixels(values, .height, atLeast: 1)
+                mode = try? values.decode(String.self, forKey: .mode)
+            }
         }
+
+        /// A pixel count as actool 27.3 reads it (`integerValue`): cut to a whole number, also when it is written as
+        /// text. Below `atLeast` it is that; without one a negative count throws, and the image compiles unsliced.
+        private static func pixels<Key>(_ values: KeyedDecodingContainer<Key>, _ key: Key, atLeast: Int? = nil) throws -> UInt32? {
+            guard values.contains(key) else { return nil }
+            let number: Double
+            if let text = try? values.decode(String.self, forKey: key) {
+                number = Double((text as NSString).integerValue)
+            } else {
+                number = try values.decode(Double.self, forKey: key).rounded(.towardZero)
+            }
+            guard let count = UInt32(exactly: max(number, Double(atLeast ?? Int(Int32.min)))) else {
+                throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "not a pixel count")
+            }
+            return count
+        }
+
         var mode: String?
         var insets: Insets?
         var center: Center?
@@ -194,8 +227,8 @@ struct ImageSetContents: Codable, Sendable {
             case insets = "cap-insets"
         }
 
-        /// Never throws: a part that can't be read (a fractional or negative
-        /// number, another type) is left out, and the image compiles unsliced.
+        /// Never throws: a part that can't be read (a negative inset, another
+        /// type) is left out, and the image compiles unsliced.
         init(from decoder: any Decoder) {
             guard let values = try? decoder.container(keyedBy: CodingKeys.self) else { return }
             mode = try? values.decode(String.self, forKey: .mode)
