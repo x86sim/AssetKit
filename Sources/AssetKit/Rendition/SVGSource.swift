@@ -52,12 +52,13 @@ enum SVGSource {
         // SVG entries in Contents.json may declare a `scale` field, but
         // the vector-source semantic is scale-free; we always emit at
         // 1x/2x/3x and ignore that field for SVG inputs.
+        let rasterBytes = rasteriser is RsvgConvertRasterizer ? rasterFillOpacity(bytes) : bytes
         for scale: Scale in [.x1, .x2, .x3] {
             let factor = UInt32(scale.factor)
             let (rw, rh, rgba): (UInt32, UInt32, [UInt8])
             do {
                 let pngData = try rasteriser.rasterize(
-                    svgData: bytes,
+                    svgData: rasterBytes,
                     pixelWidth: intrinsic.width * factor,
                     pixelHeight: intrinsic.height * factor
                 )

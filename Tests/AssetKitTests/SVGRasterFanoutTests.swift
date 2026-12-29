@@ -107,3 +107,37 @@ struct SVGRasterFanoutTests {
     private enum FixtureError: Error { case missing }
 }
 
+
+@Test("Quantize numeric fill opacity only on shapes in the raster copy")
+func rasterFillOpacity() {
+    let svg = """
+    <svg><!-- <path fill-opacity=".05"/> -->
+    <rect fill-opacity="0.05000000074505806" stroke-opacity=".05"/>
+    <path fill-opacity='.05' data-label='example fill-opacity=".05"'/>
+    <text>fill-opacity=".05"</text><circle fill-opacity="50%"/>
+    </svg>
+    """
+    let data = SVGSource.rasterFillOpacity(Data(svg.utf8))
+    let result = String(decoding: data, as: UTF8.self)
+    #expect(result.contains("fill-opacity=\"\(13.0 / 255)\""))
+    #expect(result.contains("fill-opacity='\(13.0 / 255)'"))
+    #expect(result.contains("stroke-opacity=\".05\""))
+    #expect(result.contains("<!-- <path fill-opacity=\".05\"/> -->"))
+    #expect(result.contains("data-label='example fill-opacity=\".05\"'"))
+    #expect(result.contains("<text>fill-opacity=\".05\"</text>"))
+    #expect(result.contains("fill-opacity=\"50%\""))
+    #expect(SVGSource.rasterFillOpacity(data) == data)
+}
+
+@Test("Low-opacity black produces alpha 13 at 3x", .enabled(if: RsvgConvertProbe.isAvailable))
+func flatAlphaAtThreeX() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+        <rect width="8" height="8" fill="black" fill-opacity="0.05"/>
+    </svg>
+    """
+    let png = try RsvgConvertRasterizer().rasterize(
+        svgData: SVGSource.rasterFillOpacity(Data(svg.utf8)), pixelWidth: 24, pixelHeight: 24)
+    let pixels = try PNGSource.decodeBGRA(png).bgra8
+    #expect(stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 13 })
+}
