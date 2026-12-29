@@ -198,6 +198,7 @@ struct BitmapBody: Sendable {
     }
 
     var pixelFormat: PixelFormat = .bgra8
+    var ninePart: NinePart?
     /// True iff this bitmap was rasterised from a vector source (SVG, PDF)
     /// rather than supplied directly as bitmap pixels. The reference actool
     /// output tags vector-rasterised bitmaps with extra bits in the CSI

@@ -36,6 +36,7 @@ enum ImageRenderer {
                     // a bitmap's template-rendering-intent (PNG / HEIC; vector rasters already carry it)
                     if case .bitmap(var body) = out[i].body, !body.derivedFromVector {
                         body.renderingIntent = intent
+                        if let resizing = image.resizing { body.applyNinePart(resizing) }
                         out[i].body = .bitmap(body)
                     }
                 }

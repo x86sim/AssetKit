@@ -51,6 +51,8 @@ enum CSIHeader {
         /// Preserved-source JPG renditions reuse this same layout value (the
         /// pixelFormat selects the decoder, not the layout).
         case bitmapIcon = 12
+        case ninePartTile = 30
+        case ninePartStretch = 31
         /// tvOS image-stack derivatives (flattened and radiosity images):
         /// plain ARGB bitmaps at layout 0 (actool 27.2 SmartTube oracle).
         case stackDerivedImage = 0

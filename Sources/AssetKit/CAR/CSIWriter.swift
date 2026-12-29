@@ -37,7 +37,7 @@ enum CSIWriter {
             .bitmapFlag,
             .bytesPerRow(width: body.width, bytesPerPixel: body.pixelFormat.bytesPerPixel),
         ] : [
-            .bitmapDescriptor(width: body.width, height: body.height),
+            body.ninePart?.descriptor ?? .bitmapDescriptor(width: body.width, height: body.height),
             .destRect(width: body.width, height: body.height),
             .sliceScale,
             .bitmapFlag,
@@ -93,7 +93,7 @@ enum CSIWriter {
             scaleFactor: scaleFactor,
             pixelFormat: pixelFormat,
             colorSpace: colorSpace,
-            layout: stackDerived ? .stackDerivedImage : .bitmapIcon,
+            layout: stackDerived ? .stackDerivedImage : (body.ninePart?.layout ?? .bitmapIcon),
             name: body.renditionName,
             tvlLength: UInt32(tvl.count),
             bitmapCount: 1,
