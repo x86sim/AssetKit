@@ -75,3 +75,18 @@ func unreadableResizing(_ top: String) throws {
     #expect(image.ninePart == nil)
     #expect(image.width == 10)
 }
+
+@Test("Slices of zero caps in actool 27.3's order", arguments: [
+    // no top cap, no top and left cap, no cap
+    (0, 3, 4, 2, [0,5,3,0, 0,4,3,1, 3,5,1,0, 3,4,1,1, 4,5,2,0, 4,4,2,1, 0,0,3,4, 3,0,1,4, 4,0,2,4]),
+    (0, 0, 4, 2, [0,5,0,0, 0,4,0,1, 0,5,1,0, 0,4,1,1, 1,5,2,0, 1,4,2,1, 0,0,0,4, 0,0,1,4, 1,0,2,4]),
+    (0, 0, 0, 0, [0,1,0,0, 0,0,0,1, 0,1,1,0, 0,0,1,1, 1,1,0,0, 1,0,0,1, 0,0,0,0, 0,0,1,0, 1,0,0,0]),
+] as [(UInt32, UInt32, UInt32, UInt32, [UInt32])])
+func zeroCapOrder(_ top: UInt32, _ left: UInt32, _ bottom: UInt32, _ right: UInt32, _ slices: [UInt32]) throws {
+    let nine = NinePart(left: left, right: right, top: top, bottom: bottom, middleWidth: 1, middleHeight: 1, layout: .ninePartStretch)
+    guard case .rawBytes(let tag, let payload) = nine.descriptor else { return #expect(Bool(false)) }
+    var expected = ByteWriter()
+    for value in [9] + slices { expected.writeLE(value) }
+    #expect(tag == 1001)
+    #expect(payload == Array(expected.data))
+}

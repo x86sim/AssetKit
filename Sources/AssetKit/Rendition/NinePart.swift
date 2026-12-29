@@ -1,21 +1,30 @@
 import Foundation
 
-/// Insets and center dimensions in source pixels. CoreUI records the rows
-/// top to bottom, with y measured from the bottom of the compact bitmap.
+/// Insets and center dimensions in source pixels. CoreUI records the slices
+/// from the top, with y measured from the bottom of the compact bitmap.
 struct NinePart: Sendable {
     let left, right, top, bottom, middleWidth, middleHeight: UInt32
     let layout: CSIHeader.Layout
 
     var descriptor: TVLEntry {
-        var writer = ByteWriter()
-        writer.writeLE(UInt32(9))
+        var slices: [(x: UInt32, y: UInt32, width: UInt32, height: UInt32)] = []
         for (y, height) in [(bottom + middleHeight, top), (bottom, middleHeight), (0, bottom)] {
             for (x, width) in [(0, left), (left, middleWidth), (left + middleWidth, right)] {
-                writer.writeLE(x)
-                writer.writeLE(y)
-                writer.writeLE(width)
-                writer.writeLE(height)
+                slices.append((x, y, width, height))
             }
+        }
+        // actool 27.3 orders them by top edge, then left, then right: with a cap of 0 not row by row, and CoreUI reads
+        // the insets by position.
+        slices.sort { a, b in
+            (b.y + b.height, a.x, a.x + a.width, b.y) < (a.y + a.height, b.x, b.x + b.width, a.y)
+        }
+        var writer = ByteWriter()
+        writer.writeLE(UInt32(9))
+        for slice in slices {
+            writer.writeLE(slice.x)
+            writer.writeLE(slice.y)
+            writer.writeLE(slice.width)
+            writer.writeLE(slice.height)
         }
         return .rawBytes(tag: 1001, payload: Array(writer.data))
     }
